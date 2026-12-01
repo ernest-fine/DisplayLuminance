@@ -57,7 +57,7 @@ struct ContentView: View {
 
     private var brightnessKeyControls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("Use brightness keys for the display under the pointer", isOn: Binding(
+            Toggle("Use brightness keys to control displays", isOn: Binding(
                 get: { brightnessKeys.isEnabled },
                 set: { brightnessKeys.setEnabled($0) }
             ))
@@ -71,7 +71,7 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if brightnessKeys.status == .needsPermission || brightnessKeys.status == .unavailable {
-                Button("Open Accessibility Settings") { brightnessKeys.openAccessibilitySettings() }
+                Button("Open Privacy & Security Settings") { brightnessKeys.openAccessibilitySettings() }
                     .font(.caption)
             }
         }
@@ -118,7 +118,7 @@ private struct AllDisplaysCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("All displays")
+                Text("External displays")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
@@ -137,8 +137,8 @@ private struct AllDisplaysCard: View {
                     .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
                     .zIndex(1)
 
-                if !viewModel.displays.isEmpty {
-                    ScreenSpill(displays: viewModel.displays, displayBounds: displayBounds)
+                if !viewModel.externalDisplays.isEmpty {
+                    ScreenSpill(displays: viewModel.externalDisplays, displayBounds: displayBounds)
                         .frame(maxWidth: 174)
                 }
             }
@@ -206,7 +206,7 @@ private struct AllDisplaysCard: View {
 
     private var groupStatus: String? {
         if viewModel.hasUnknownLevels { return "Readings incomplete" }
-        guard let summary = viewModel.summary, viewModel.displays.count > 1 else { return nil }
+        guard let summary = viewModel.summary, viewModel.externalDisplays.count > 1 else { return nil }
         return summary.lowest == summary.highest ? "Same level" : "Mixed levels"
     }
 
@@ -287,7 +287,7 @@ private struct DisplayListCard: View {
                 .accessibilityHidden(true)
 
             if viewModel.activity == .refreshing {
-                Text("Looking for external displays…")
+                Text("Looking for displays…")
             } else if let error = viewModel.errorMessage {
                 Text("Couldn’t load displays")
                     .font(.headline)
@@ -295,7 +295,7 @@ private struct DisplayListCard: View {
                     .font(.callout)
                     .textSelection(.enabled)
             } else {
-                Text("No external displays found")
+                Text("No adjustable displays found")
                     .font(.headline)
                 Text("Connect a DDC/CI-capable monitor, then click Refresh.")
                     .font(.callout)

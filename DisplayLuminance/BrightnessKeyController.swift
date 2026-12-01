@@ -11,7 +11,7 @@ final class BrightnessKeyController: ObservableObject {
 
     enum Status: String {
         case off = ""
-        case needsPermission = "Allow Display Luminance in System Settings → Privacy & Security → Accessibility."
+        case needsPermission = "In System Settings → Privacy & Security, allow Display Luminance under Accessibility or Device Control and Data Access."
         case active = "Keep the app running to use the brightness keys in other apps."
         case unavailable = "Could not capture brightness keys. Check Accessibility permission."
     }
@@ -41,9 +41,18 @@ final class BrightnessKeyController: ObservableObject {
         Timer.publish(every: 1, on: .main, in: .common).autoconnect()
             .sink { [weak self] _ in self?.updateEventTap() }
             .store(in: &subscriptions)
+        Timer.publish(every: 0.35, on: .main, in: .common).autoconnect()
+            .sink { [weak self] _ in
+                guard let self, self.isEnabled else { return }
+                self.viewModel.setExternalGroup(ExternalBrightnessGroup.current())
+                guard self.viewModel.usesNativeExternalControls else { return }
+                Task { await self.viewModel.synchronizeNativeExternalBrightness() }
+            }
+            .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.viewModel.setExternalGroup(self.isEnabled ? ExternalBrightnessGroup.current() : nil)
                 self.viewModel.cancelKeyboardAdjustments()
                 Task { await self.viewModel.refresh() }
             }
@@ -54,6 +63,7 @@ final class BrightnessKeyController: ObservableObject {
     func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
         defaults.set(enabled, forKey: "cursorBrightnessKeysEnabled")
+        viewModel.setExternalGroup(enabled ? ExternalBrightnessGroup.current() : nil)
         if enabled && !AXIsProcessTrusted() {
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
@@ -137,39 +147,44 @@ final class BrightnessKeyController: ObservableObject {
         guard nsEvent.modifierFlags.intersection([.option, .control, .command, .shift]).isEmpty else {
             return Unmanaged.passUnretained(event)
         }
-        // CGEvent.location shares CGDisplayBounds coordinates; NSEvent.mouseLocation does not.
-        guard let point = CGEvent(source: nil)?.location else { return Unmanaged.passUnretained(event) }
-        let screens = Self.onlineScreens()
-        switch BrightnessKeyRouting.target(at: point, screens: screens, displays: viewModel.displays) {
-        case .native:
-            swallowedKeys.remove(key.direction)
-            return Unmanaged.passUnretained(event)
-        case .external(let display):
+        let externalGroup = ExternalBrightnessGroup.current()
+        viewModel.setExternalGroup(externalGroup)
+        if externalGroup != nil {
+            // macOS handles keys natively where available. The brightness observer follows its changes.
+            guard !viewModel.usesNativeExternalControls,
+                  let level = viewModel.enqueueExternalKeyboardAdjustment(key.direction) else {
+                swallowedKeys.remove(key.direction)
+                return Unmanaged.passUnretained(event)
+            }
             swallowedKeys.insert(key.direction)
-            let level = display.flatMap { viewModel.enqueueKeyboardAdjustment(key.direction, on: $0) }
-            // Leave window work outside the event tap callback so it can return promptly.
             Task { [weak self] in
                 guard let self, self.isEnabled, self.eventTap != nil else { return }
-                if let display, let level {
-                    self.hud.show(level: level, display: display)
-                } else {
-                    self.hud.showUnavailable(at: point)
-                }
+                self.hud.showExternalGroup(level: level)
             }
-            // An external target must never change the MacBook backlight.
             return nil
         }
+        let point = NSEvent.mouseLocation
+        let display = BrightnessKeyRouting.target(at: point, screens: Self.currentScreens(), displays: viewModel.displays)
+        swallowedKeys.insert(key.direction)
+        let level = display.flatMap { viewModel.enqueueKeyboardAdjustment(key.direction, on: $0) }
+        // Leave window work outside the event tap callback so it can return promptly.
+        Task { [weak self] in
+            guard let self, self.isEnabled, self.eventTap != nil else { return }
+            if let display, let level {
+                self.hud.show(level: level, display: display)
+            } else {
+                self.hud.showUnavailable(at: point)
+            }
+        }
+        // Fall-through would let macOS choose another display independently of the pointer.
+        return nil
     }
 
-    private static func onlineScreens() -> [BrightnessKeyScreen] {
-        var count: UInt32 = 0
-        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [] }
-        return ids.prefix(Int(count)).compactMap { id in
-            guard let value = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue(),
-                  let uuid = UUID(uuidString: CFUUIDCreateString(nil, value) as String) else { return nil }
-            return BrightnessKeyScreen(uuid: uuid, frame: CGDisplayBounds(id), isBuiltIn: CGDisplayIsBuiltin(id) != 0)
+    private static func currentScreens() -> [BrightnessKeyScreen] {
+        NSScreen.screens.compactMap { screen in
+            guard let id = screen.displayID else { return nil }
+            return BrightnessKeyScreen(id: id, uuid: displayUUID(for: id), frame: screen.frame,
+                                       isBuiltIn: CGDisplayIsBuiltin(id) != 0, isMirrored: CGDisplayIsInMirrorSet(id) != 0)
         }
     }
 }
@@ -181,19 +196,21 @@ private final class BrightnessKeyHUD {
 
     func show(level: Int, display: DisplayInfo) {
         guard let screen = NSScreen.screens.first(where: { screen in
-            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32,
-                  let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return false }
-            return UUID(uuidString: CFUUIDCreateString(nil, uuid) as String) == display.systemUUID
+            guard let id = screen.displayID else { return false }
+            if let nativeID = display.nativeID { return id == nativeID }
+            return display.systemUUID.map { $0 == displayUUID(for: id) } ?? false
         }) else { return }
         show(on: screen, title: display.label, level: level)
     }
 
     func showUnavailable(at point: CGPoint) {
-        guard let screen = NSScreen.screens.first(where: { screen in
-            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 else { return false }
-            return CGDisplayBounds(id).contains(point)
-        }) else { return }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
         show(on: screen, title: "Brightness unavailable · Refresh displays", level: nil)
+    }
+
+    func showExternalGroup(level: Int) {
+        guard let screen = NSScreen.screens.first else { return }
+        show(on: screen, title: "External displays", level: level)
     }
 
     func hide() {

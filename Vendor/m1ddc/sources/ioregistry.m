@@ -37,15 +37,20 @@ Boolean isMCDP29XXProxy(io_service_t proxy) {
 
 CGDisplayCount getOnlineDisplayInfos(DisplayInfos* displayInfos) {
     // Getting online display list and count
-    CGDisplayCount screenCount;
+    CGDisplayCount screenCount = 0;
     CGDirectDisplayID screenList[MAX_DISPLAYS];
     CGGetOnlineDisplayList(MAX_DISPLAYS, screenList, &screenCount);
 
     int validDisplayCount = 0;
     // Fetching each display infos from IOKit
     for (int i = 0; i < (int)screenCount && validDisplayCount < MAX_DISPLAYS; i++) {
+        CGDirectDisplayID displayID = screenList[i];
+        if (CGDisplayIsBuiltin(displayID)) {
+            continue;
+        }
+
         DisplayInfos *currDisplay = displayInfos + validDisplayCount;
-        currDisplay->id = screenList[i];
+        currDisplay->id = displayID;
 
         // This is a private API, but it's a shortcut to get the system UUID
         CFDictionaryRef displayInfoDict = CoreDisplay_DisplayCreateInfoDictionary(currDisplay->id);

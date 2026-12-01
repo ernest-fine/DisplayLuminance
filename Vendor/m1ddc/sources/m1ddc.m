@@ -294,15 +294,15 @@ int main(int argc, char** argv) {
                 return EXIT_FAILURE;
             }
         } else {
-            if (connectedDisplays == 0) {
-                writeToStdOut(@"No external display found, aborting");
-                return EXIT_FAILURE;
-            }
-
             // Printing out display list
             if (listing) {
                 printDisplayInfos(displayInfos, connectedDisplays, (argc >= 3 && (STR_EQ(argv[2], "detailed") || STR_EQ(argv[2], "d"))));
                 return EXIT_SUCCESS;
+            }
+
+            if (connectedDisplays == 0) {
+                writeToStdOut(@"No external display found, aborting");
+                return EXIT_FAILURE;
             }
 
             // Selecting display

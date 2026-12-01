@@ -24,13 +24,17 @@ struct DisplayInfo: Identifiable, Hashable {
     let index: Int
     let label: String
     let systemUUID: UUID?
+    let nativeID: UInt32?
+    let isBuiltIn: Bool
 
-    var id: Int { index }
+    var id: Int { nativeID.map { -Int($0) } ?? index }
 
-    init(index: Int, label: String, systemUUID: UUID? = nil) {
+    init(index: Int, label: String, systemUUID: UUID? = nil, nativeID: UInt32? = nil, isBuiltIn: Bool = false) {
         self.index = index
         self.label = label
         self.systemUUID = systemUUID
+        self.nativeID = nativeID
+        self.isBuiltIn = isBuiltIn
     }
 }
 
@@ -108,6 +112,7 @@ final class M1DDCService {
             return probed
         }
 
+        guard !output.isEmpty else { throw M1DDCError.noDisplays }
         let parsed = Self.parseDisplayList(output)
         if !parsed.isEmpty {
             return parsed
