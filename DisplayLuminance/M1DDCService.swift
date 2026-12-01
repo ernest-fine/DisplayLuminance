@@ -157,86 +157,37 @@ final class M1DDCService {
         return displays
     }
 
-    func setLuminance(_ value: Int, forDisplayIndex index: Int) throws {
-        try setLuminance(value, on: [index])
+    func setLuminance(_ value: Int, on display: DisplayInfo) throws {
+        guard (0 ... 100).contains(value) else { throw M1DDCError.invalidLuminance(value) }
+        let selector = displaySelector(display)
+        let maxValue = fetchMaxLuminance(selector: selector)
+        let writeValue: Int
+        if let maxValue, maxValue > 100 {
+            writeValue = Int((Double(value) * Double(maxValue) / 100).rounded())
+        } else {
+            writeValue = value
+        }
+        _ = try run(arguments: ["display", selector, "set", "luminance", "\(writeValue)"])
     }
 
-    func setLuminance(_ value: Int, onAllDisplays: Bool = true) throws {
-        let displays = try listDisplays()
-        guard !displays.isEmpty else {
-            throw M1DDCError.noDisplays
-        }
-        let indices = onAllDisplays ? displays.map(\.index) : [displays[0].index]
-        try setLuminance(value, on: indices)
-    }
-
-    func setLuminance(_ value: Int, on displayIndices: [Int]) throws {
-        guard (0 ... 100).contains(value) else {
-            throw M1DDCError.invalidLuminance(value)
-        }
-        guard !displayIndices.isEmpty else {
-            throw M1DDCError.noDisplays
-        }
-
-        var failures: [String] = []
-        var successCount = 0
-
-        for index in displayIndices {
-            let writeValue = try ddcWriteValue(forPercent: value, displayIndex: index)
-            let args = ["display", "\(index)", "set", "luminance", "\(writeValue)"]
-            do {
-                _ = try run(arguments: args)
-                successCount += 1
-            } catch {
-                failures.append("Display \(index): \(error.localizedDescription)")
-            }
-        }
-
-        if successCount == 0 {
-            if failures.isEmpty {
-                throw M1DDCError.noDisplays
-            }
-            throw M1DDCError.commandFailed(failures.joined(separator: "\n"))
-        }
-
-        if !failures.isEmpty {
-            throw M1DDCError.commandFailed(failures.joined(separator: "\n"))
-        }
-    }
-
-    /// Read-only brightness query. Never uses `chg` — m1ddc `chg` always writes to the display.
-    func getLuminance(for displayIndex: Int) throws -> Int? {
-        let maxValue = fetchMaxLuminance(displayIndex: displayIndex)
-        guard let raw = try readRawLuminance(displayIndex: displayIndex, command: "get") else {
-            return nil
-        }
+    /// Read-only brightness query. The m1ddc `chg` command always writes to the display.
+    func getLuminance(for display: DisplayInfo) throws -> Int? {
+        let selector = displaySelector(display)
+        let maxValue = fetchMaxLuminance(selector: selector)
+        let output = try run(arguments: ["display", selector, "get", "luminance"])
+        guard let raw = parseNumericOutput(output) else { return nil }
         return normalizeLuminancePercent(raw, maxValue: maxValue)
     }
 
-    private func fetchMaxLuminance(displayIndex: Int) -> Int? {
-        guard
-            let maxOutput = try? run(arguments: ["display", "\(displayIndex)", "max", "luminance"]),
-            let maxValue = parseNumericOutput(maxOutput),
-            maxValue > 0
-        else { return nil }
-        return maxValue
+    private func displaySelector(_ display: DisplayInfo) -> String {
+        // Use the same identity as pointer routing even if m1ddc's display order changes.
+        display.systemUUID?.uuidString ?? String(display.index)
     }
 
-    private func ddcWriteValue(forPercent percent: Int, displayIndex: Int) throws -> Int {
-        let clamped = min(100, max(0, percent))
-        guard let maxValue = fetchMaxLuminance(displayIndex: displayIndex), maxValue > 100 else {
-            return clamped
-        }
-        return min(maxValue, max(0, Int((Double(clamped) * Double(maxValue) / 100.0).rounded())))
-    }
-
-    private func readRawLuminance(displayIndex: Int, command: String, change: String? = nil) throws -> Int? {
-        var args = ["display", "\(displayIndex)", command, "luminance"]
-        if let change {
-            args.append(change)
-        }
-        let output = try run(arguments: args)
-        return parseNumericOutput(output)
+    private func fetchMaxLuminance(selector: String) -> Int? {
+        guard let output = try? run(arguments: ["display", selector, "max", "luminance"]),
+              let value = parseNumericOutput(output), value > 0 else { return nil }
+        return value
     }
 
     private func normalizeLuminancePercent(_ raw: Int, maxValue: Int?) -> Int? {

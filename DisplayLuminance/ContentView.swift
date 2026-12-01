@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var viewModel: DisplayLuminanceViewModel
+    @ObservedObject var brightnessKeys: BrightnessKeyController
     @State private var displayBounds: [UUID: CGRect] = [:]
 
     var body: some View {
@@ -35,6 +36,7 @@ struct ContentView: View {
                         DisplayListCard(viewModel: viewModel)
                     }
                 }
+                brightnessKeyControls
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 24)
@@ -51,6 +53,29 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             displayBounds = DisplayArrangement.onlineBounds()
         }
+    }
+
+    private var brightnessKeyControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Use brightness keys for the display under the pointer", isOn: Binding(
+                get: { brightnessKeys.isEnabled },
+                set: { brightnessKeys.setEnabled($0) }
+            ))
+            .toggleStyle(.switch)
+            .font(.callout.weight(.medium))
+
+            if brightnessKeys.status != .off {
+                Text(brightnessKeys.status.rawValue)
+                    .font(.caption)
+                    .foregroundStyle(BrightnessPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if brightnessKeys.status == .needsPermission || brightnessKeys.status == .unavailable {
+                Button("Open Accessibility Settings") { brightnessKeys.openAccessibilitySettings() }
+                    .font(.caption)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var title: some View {

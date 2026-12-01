@@ -28,6 +28,21 @@ The downloadable build is ad-hoc signed. You can also build the app in Xcode usi
 - **Refresh or retry.** Press **⌘R** to rescan and read the current levels. If a write fails, **Retry** sends the same target to that monitor again.
 - **Choose an appearance.** Open **View → Appearance** to choose **Light**, **Dark**, or **System**. The app remembers your choice.
 
+## Keyboard brightness control
+
+Turn on **Use brightness keys for the display under the pointer**, then allow **DisplayLuminance** in **System Settings → Privacy & Security → Accessibility**. Keep the app running; it can be in the background or have its window closed.
+
+- Over an external monitor, the brightness keys change that monitor's hardware brightness through DDC/CI in 10% steps. A small indicator appears on that screen, and the app's readout updates after the write succeeds.
+- Over the MacBook screen, macOS handles the keys normally. External monitors stay at their existing levels.
+- Holding a key repeats the adjustment. Pending changes are coalesced so slow monitor writes retain the latest requested level.
+- Option, Control, Command, or Shift brightness shortcuts retain macOS behavior. If your function row sends F1/F2, hold Fn to send brightness keys instead.
+- Reconnecting a display automatically refreshes the monitor list. An unreadable or unsupported external display shows “Brightness unavailable” instead of changing the MacBook backlight. Mirrored displays cannot be selected independently by pointer position and retain macOS behavior.
+- Turn the toggle off to restore macOS handling everywhere. The app remembers your choice.
+
+Apple’s Control Center and System Settings sliders remain available for displays macOS supports natively. Use Display Luminance or the keyboard for DDC/CI monitors managed by this app.
+
+Run the automated routing and held-key checks with `bash Scripts/test-brightness-keys.sh`.
+
 ## Build from source
 
 Open `DisplayLuminance.xcodeproj` in Xcode, select the **DisplayLuminance** scheme, and press **⌘R**. You can also build and run from the project directory in Terminal.

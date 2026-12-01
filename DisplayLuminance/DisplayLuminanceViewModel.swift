@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-enum BrightnessDirection: CaseIterable {
+enum BrightnessDirection: CaseIterable, Hashable {
     case lower
     case raise
 
@@ -66,14 +66,14 @@ actor DDCBrightnessHardware: BrightnessHardware {
         on targets: [DisplayInfo],
         matching expectedDisplays: [DisplayInfo]
     ) throws -> [DisplayBrightness] {
-        // m1ddc identifies displays by their position in the list, which can change on reconnect.
+        // Index-only fallback displays can reorder on reconnect. Refresh the snapshot before retrying.
         guard try service.listDisplays() == expectedDisplays else {
             throw M1DDCError.commandFailed("The connected displays changed. Refresh the list and try again.")
         }
 
         return targets.map { display in
             do {
-                try service.setLuminance(level, forDisplayIndex: display.index)
+                try service.setLuminance(level, on: display)
                 return DisplayBrightness(display: display, level: level)
             } catch {
                 return DisplayBrightness(
@@ -86,7 +86,7 @@ actor DDCBrightnessHardware: BrightnessHardware {
     }
 
     private func readLevel(for display: DisplayInfo) -> Int? {
-        guard let level = try? service.getLuminance(for: display.index),
+        guard let level = try? service.getLuminance(for: display),
               (0...100).contains(level) else { return nil }
         return level
     }
@@ -104,6 +104,9 @@ final class DisplayLuminanceViewModel: ObservableObject {
     @Published private(set) var errorMessage: String?
 
     private let hardware: any BrightnessHardware
+    private var keyboardTargets: [DisplayInfo: Int] = [:]
+    private var keyboardTask: Task<Void, Never>?
+    private var refreshPending = false
 
     init(hardware: any BrightnessHardware = DDCBrightnessHardware()) {
         self.hardware = hardware
@@ -124,10 +127,15 @@ final class DisplayLuminanceViewModel: ObservableObject {
     }
 
     func refresh() async {
-        guard !isBusy else { return }
+        keyboardTargets.removeAll()
+        guard !isBusy else {
+            refreshPending = true
+            return
+        }
+        refreshPending = false
         activity = .refreshing
         errorMessage = nil
-        defer { activity = nil }
+        defer { operationDidFinish() }
 
         do {
             displays = try await hardware.readDisplays()
@@ -156,11 +164,57 @@ final class DisplayLuminanceViewModel: ObservableObject {
         await setBrightness(failure.destination, on: [display])
     }
 
+    /// Accumulate repeated presses against the requested level, including an in-flight write.
+    @discardableResult
+    func enqueueKeyboardAdjustment(_ direction: BrightnessDirection, on display: DisplayInfo) -> Int? {
+        guard activity != .refreshing, !refreshPending,
+              let current = displays.first(where: { $0.display == display })?.level else { return nil }
+        let destination = direction.destination(from: keyboardTargets[display] ?? current)
+        keyboardTargets[display] = destination
+        scheduleKeyboardWrite()
+        return destination
+    }
+
+    func cancelKeyboardAdjustments() {
+        keyboardTargets.removeAll()
+    }
+
+    private func scheduleKeyboardWrite() {
+        keyboardTargets = keyboardTargets.filter { target in displays.contains { $0.display == target.key } }
+        guard !isBusy, !refreshPending, keyboardTask == nil, !keyboardTargets.isEmpty else { return }
+        keyboardTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.keyboardTask = nil
+                self.scheduleKeyboardWrite()
+            }
+            guard !self.isBusy,
+                  let display = self.displays.map(\.display).first(where: { self.keyboardTargets[$0] != nil }),
+                  let target = self.keyboardTargets[display] else { return }
+            if self.displays.first(where: { $0.display == display })?.level != target {
+                await self.setBrightness(target, on: [display])
+            }
+            let result = self.displays.first(where: { $0.display == display })
+            if result == nil || result?.failure != nil || self.keyboardTargets[display] == target {
+                self.keyboardTargets.removeValue(forKey: display)
+            }
+        }
+    }
+
+    private func operationDidFinish() {
+        activity = nil
+        if refreshPending {
+            Task { await refresh() }
+        } else {
+            scheduleKeyboardWrite()
+        }
+    }
+
     private func setBrightness(_ level: Int, on targets: [DisplayInfo]) async {
         guard !isBusy else { return }
         activity = .adjusting
         errorMessage = nil
-        defer { activity = nil }
+        defer { operationDidFinish() }
 
         do {
             let results = try await hardware.setBrightness(level, on: targets, matching: displays.map(\.display))
