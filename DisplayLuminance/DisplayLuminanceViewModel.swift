@@ -43,7 +43,7 @@ struct BrightnessSummary {
 
 protocol BrightnessHardware: Sendable {
     func readDisplays() async throws -> [DisplayBrightness]
-    func readNativeBrightness(for displays: [DisplayInfo]) async -> [DisplayInfo: Int]
+    func readBrightness(for displays: [DisplayInfo]) async -> [DisplayInfo: Int]
     func setBrightness(
         _ level: Int,
         on targets: [DisplayInfo],
@@ -73,9 +73,9 @@ actor DisplayBrightnessHardware: BrightnessHardware {
         }
     }
 
-    func readNativeBrightness(for displays: [DisplayInfo]) -> [DisplayInfo: Int] {
+    func readBrightness(for displays: [DisplayInfo]) -> [DisplayInfo: Int] {
         Dictionary(uniqueKeysWithValues: displays.compactMap { display in
-            NativeBrightnessService.level(for: display).map { (display, $0) }
+            readLevel(for: display).map { (display, $0) }
         })
     }
 
@@ -153,6 +153,9 @@ final class DisplayLuminanceViewModel: ObservableObject {
     private var observationGeneration = 0
     private var pollingNativeBrightness = false
     private var nativeLevels: [DisplayInfo: Int] = [:]
+    private var brightnessObservation: AnyCancellable?
+    private var pollingBrightness = false
+    private var missedBrightnessReads = Set<DisplayInfo>()
 
     init(hardware: any BrightnessHardware = DisplayBrightnessHardware()) {
         self.hardware = hardware
@@ -162,6 +165,54 @@ final class DisplayLuminanceViewModel: ObservableObject {
     var externalDisplays: [DisplayBrightness] { displays.filter { !$0.display.isBuiltIn } }
     var hasUnknownLevels: Bool { externalDisplays.contains { $0.level == nil } }
     var summary: BrightnessSummary? { BrightnessSummary(levels: externalDisplays.compactMap(\.level)) }
+
+    var menuBarBrightness: String {
+        let levels = displays.map(\.level)
+        let knownLevels = levels.compactMap { $0 }
+        guard let summary = BrightnessSummary(levels: knownLevels) else { return "—" }
+
+        if knownLevels.count == levels.count {
+            if summary.lowest == summary.highest { return "\(summary.lowest)%" }
+            if levels.count > 2 { return "\(summary.lowest)–\(summary.highest)%" }
+        }
+        if levels.count == 2 {
+            return levels.map { $0.map { "\($0)%" } ?? "—" }.joined(separator: " / ")
+        }
+        return "—"
+    }
+
+    func startObservingBrightness() {
+        guard brightnessObservation == nil else { return }
+        brightnessObservation = Timer.publish(every: 5, tolerance: 1, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in Task { await self?.synchronizeBrightnessReadings() } }
+    }
+
+    /// Updates readings from hardware controls without changing the displays or showing refresh activity.
+    func synchronizeBrightnessReadings() async {
+        guard !isBusy, !refreshPending, !pollingBrightness else { return }
+        let linkedNative = Set(linkedExternalDisplays.map(\.display).filter { $0.nativeID != nil })
+        let targets = displays.map(\.display).filter { !linkedNative.contains($0) }
+        guard !targets.isEmpty else { return }
+
+        pollingBrightness = true
+        defer { pollingBrightness = false }
+        let generation = observationGeneration
+        let levels = await hardware.readBrightness(for: targets)
+        guard observationGeneration == generation, !isBusy, !refreshPending else { return }
+
+        let missed = Set(targets.filter { levels[$0] == nil })
+        // A DDC read can briefly fail while another app is adjusting the same monitor.
+        let observed = Set(levels.keys).union(missed.intersection(missedBrightnessReads))
+        missedBrightnessReads = missed
+        guard displays.contains(where: { observed.contains($0.display) && $0.level != levels[$0.display] }) else {
+            return
+        }
+        displays = displays.map { reading in
+            guard observed.contains(reading.display) else { return reading }
+            return DisplayBrightness(display: reading.display, level: levels[reading.display], failure: reading.failure)
+        }
+    }
 
     func groupDestination(_ direction: BrightnessDirection) -> Int? {
         guard !hasUnknownLevels, let summary else { return nil }
@@ -177,6 +228,7 @@ final class DisplayLuminanceViewModel: ObservableObject {
         keyboardTargets.removeAll()
         observationGeneration &+= 1
         nativeLevels.removeAll()
+        missedBrightnessReads.removeAll()
         guard !isBusy else {
             refreshPending = true
             return
@@ -235,7 +287,7 @@ final class DisplayLuminanceViewModel: ObservableObject {
         pollingNativeBrightness = true
         defer { pollingNativeBrightness = false }
         let generation = observationGeneration
-        let measuredLevels = await hardware.readNativeBrightness(for: nativeDisplays)
+        let measuredLevels = await hardware.readBrightness(for: nativeDisplays)
         guard observationGeneration == generation, !isBusy, !refreshPending else { return }
 
         // Establish a baseline on connection. An initial difference should not change either screen.
@@ -256,9 +308,17 @@ final class DisplayLuminanceViewModel: ObservableObject {
         await setBrightness(destination, on: targets)
     }
 
-    func enqueueExternalKeyboardAdjustment(_ direction: BrightnessDirection) -> Int? {
+    /// Accumulate repeated presses against the requested level, including an in-flight write.
+    @discardableResult
+    func enqueueKeyboardAdjustment(_ direction: BrightnessDirection, for target: BrightnessKeyTarget) -> Int? {
         guard activity != .refreshing, !refreshPending else { return nil }
-        let readings = linkedExternalDisplays
+        let readings: [DisplayBrightness]
+        switch target {
+        case .builtIn(let display):
+            readings = displays.filter { $0.display == display && $0.level != nil }
+        case .external(let group):
+            readings = adjustableDisplays(in: group)
+        }
         let levels = readings.compactMap { keyboardTargets[$0.display] ?? $0.level }
         guard let summary = BrightnessSummary(levels: levels) else { return nil }
         let destination = direction.destination(from: direction == .lower ? summary.lowest : summary.highest)
@@ -269,18 +329,11 @@ final class DisplayLuminanceViewModel: ObservableObject {
 
     private var linkedExternalDisplays: [DisplayBrightness] {
         guard let externalGroup else { return [] }
-        return externalDisplays.filter { $0.level != nil && externalGroup.contains($0.display) }
+        return adjustableDisplays(in: externalGroup)
     }
 
-    /// Accumulate repeated presses against the requested level, including an in-flight write.
-    @discardableResult
-    func enqueueKeyboardAdjustment(_ direction: BrightnessDirection, on display: DisplayInfo) -> Int? {
-        guard activity != .refreshing, !refreshPending,
-              let current = displays.first(where: { $0.display == display })?.level else { return nil }
-        let destination = direction.destination(from: keyboardTargets[display] ?? current)
-        keyboardTargets[display] = destination
-        scheduleKeyboardWrite()
-        return destination
+    private func adjustableDisplays(in group: ExternalBrightnessGroup) -> [DisplayBrightness] {
+        externalDisplays.filter { $0.level != nil && group.contains($0.display) }
     }
 
     func cancelKeyboardAdjustments() {
@@ -301,7 +354,7 @@ final class DisplayLuminanceViewModel: ObservableObject {
             guard !self.isBusy,
                   let display = self.displays.map(\.display).first(where: { self.keyboardTargets[$0] != nil }),
                   let target = self.keyboardTargets[display] else { return }
-            let batch = self.externalGroup == nil ? [display] : self.linkedExternalDisplays.compactMap { reading in
+            let batch = display.isBuiltIn ? [display] : self.externalDisplays.compactMap { reading in
                 self.keyboardTargets[reading.display] == target ? reading.display : nil
             }
             let targets = batch.filter { display in self.displays.first { $0.display == display }?.level != target }
@@ -336,6 +389,7 @@ final class DisplayLuminanceViewModel: ObservableObject {
             let results = try await hardware.setBrightness(level, on: targets, matching: displays.map(\.display))
             let updates = Dictionary(uniqueKeysWithValues: results.map { ($0.id, $0) })
             displays = displays.map { updates[$0.id] ?? $0 }
+            missedBrightnessReads.subtract(results.map(\.display))
             // Account for app-initiated changes so they are never echoed back as native input.
             if observationGeneration == generation {
                 for reading in results where reading.display.nativeID != nil {

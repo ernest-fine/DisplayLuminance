@@ -9,11 +9,11 @@ final class BrightnessKeyController: ObservableObject {
     @Published private(set) var isEnabled: Bool
     @Published private(set) var status: Status = .off
 
-    enum Status: String {
-        case off = ""
-        case needsPermission = "In System Settings → Privacy & Security, allow Display Luminance under Accessibility or Device Control and Data Access."
-        case active = "Keep the app running to use the brightness keys in other apps."
-        case unavailable = "Could not capture brightness keys. Check Accessibility permission."
+    enum Status {
+        case off
+        case needsPermission
+        case active
+        case unavailable
     }
 
     private func setStatus(_ newStatus: Status) {
@@ -149,10 +149,10 @@ final class BrightnessKeyController: ObservableObject {
         }
         let externalGroup = ExternalBrightnessGroup.current()
         viewModel.setExternalGroup(externalGroup)
-        if externalGroup != nil {
+        if let externalGroup {
             // macOS handles keys natively where available. The brightness observer follows its changes.
             guard !viewModel.usesNativeExternalControls,
-                  let level = viewModel.enqueueExternalKeyboardAdjustment(key.direction) else {
+                  let level = viewModel.enqueueKeyboardAdjustment(key.direction, for: .external(externalGroup)) else {
                 swallowedKeys.remove(key.direction)
                 return Unmanaged.passUnretained(event)
             }
@@ -164,16 +164,21 @@ final class BrightnessKeyController: ObservableObject {
             return nil
         }
         let point = NSEvent.mouseLocation
-        let display = BrightnessKeyRouting.target(at: point, screens: Self.currentScreens(), displays: viewModel.displays)
+        let target = BrightnessKeyRouting.target(at: point, screens: Self.currentScreens(), displays: viewModel.displays)
         swallowedKeys.insert(key.direction)
-        let level = display.flatMap { viewModel.enqueueKeyboardAdjustment(key.direction, on: $0) }
+        let level = target.flatMap { viewModel.enqueueKeyboardAdjustment(key.direction, for: $0) }
         // Leave window work outside the event tap callback so it can return promptly.
         Task { [weak self] in
             guard let self, self.isEnabled, self.eventTap != nil else { return }
-            if let display, let level {
-                self.hud.show(level: level, display: display)
-            } else {
+            guard let target, let level else {
                 self.hud.showUnavailable(at: point)
+                return
+            }
+            switch target {
+            case .builtIn(let display):
+                self.hud.show(level: level, display: display)
+            case .external:
+                self.hud.showExternalGroup(level: level, at: point)
             }
         }
         // Fall-through would let macOS choose another display independently of the pointer.
@@ -208,8 +213,10 @@ private final class BrightnessKeyHUD {
         show(on: screen, title: "Brightness unavailable · Refresh displays", level: nil)
     }
 
-    func showExternalGroup(level: Int) {
-        guard let screen = NSScreen.screens.first else { return }
+    func showExternalGroup(level: Int, at point: CGPoint? = nil) {
+        guard let screen = NSScreen.screens.first(where: { screen in
+            point.map { screen.frame.contains($0) } ?? true
+        }) else { return }
         show(on: screen, title: "External displays", level: level)
     }
 

@@ -10,15 +10,19 @@ struct ContentView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 ViewThatFits(in: .horizontal) {
-                    HStack {
-                        title
-                        Spacer(minLength: 16)
-                        connectionStatus
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            title
+                            Spacer(minLength: 16)
+                            brightnessKeyToggle
+                        }
+                        brightnessKeyPermissionButton
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
                         title
-                        connectionStatus
+                        brightnessKeyPermissionButton
+                        brightnessKeyToggle
                     }
                 }
 
@@ -36,7 +40,6 @@ struct ContentView: View {
                         DisplayListCard(viewModel: viewModel)
                     }
                 }
-                brightnessKeyControls
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 24)
@@ -48,34 +51,27 @@ struct ContentView: View {
         .foregroundStyle(BrightnessPalette.text)
         .task {
             displayBounds = DisplayArrangement.onlineBounds()
-            await viewModel.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             displayBounds = DisplayArrangement.onlineBounds()
         }
     }
 
-    private var brightnessKeyControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("Use brightness keys to control displays", isOn: Binding(
-                get: { brightnessKeys.isEnabled },
-                set: { brightnessKeys.setEnabled($0) }
-            ))
-            .toggleStyle(.switch)
-            .font(.callout.weight(.medium))
+    private var brightnessKeyToggle: some View {
+        Toggle("Use keyboard brightness keys", isOn: Binding(
+            get: { brightnessKeys.isEnabled },
+            set: { brightnessKeys.setEnabled($0) }
+        ))
+        .toggleStyle(.switch)
+        .font(.callout.weight(.medium))
+    }
 
-            if brightnessKeys.status != .off {
-                Text(brightnessKeys.status.rawValue)
-                    .font(.caption)
-                    .foregroundStyle(BrightnessPalette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if brightnessKeys.status == .needsPermission || brightnessKeys.status == .unavailable {
-                Button("Open Privacy & Security Settings") { brightnessKeys.openAccessibilitySettings() }
-                    .font(.caption)
-            }
+    @ViewBuilder
+    private var brightnessKeyPermissionButton: some View {
+        if brightnessKeys.status == .needsPermission || brightnessKeys.status == .unavailable {
+            Button("Open Privacy & Security Settings…") { brightnessKeys.openAccessibilitySettings() }
+                .controlSize(.small)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var title: some View {
@@ -83,31 +79,6 @@ struct ContentView: View {
             .font(.system(size: 41, weight: .semibold))
             .tracking(-1.5)
             .accessibilityAddTraits(.isHeader)
-    }
-
-    @ViewBuilder
-    private var connectionStatus: some View {
-        HStack(spacing: 8) {
-            if let activity = viewModel.activity {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityHidden(true)
-                Text(activity == .refreshing ? "Looking for displays…" : "Adjusting brightness…")
-            } else if let error = viewModel.errorMessage, !error.isEmpty {
-                Label("Display connection unavailable", systemImage: "exclamationmark.circle")
-            } else if viewModel.displays.isEmpty {
-                Text("No displays connected")
-            } else {
-                Circle()
-                    .fill(BrightnessPalette.connected)
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
-                let count = viewModel.displays.count
-                Text(count == 1 ? "1 display connected" : "\(count) displays connected")
-            }
-        }
-        .font(.callout)
-        .foregroundStyle(BrightnessPalette.secondary)
     }
 }
 
@@ -244,6 +215,11 @@ private struct DisplayListCard: View {
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
+                if let activity = viewModel.activity {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(activity == .refreshing ? "Looking for displays" : "Adjusting brightness")
+                }
                 Button {
                     Task { await viewModel.refresh() }
                 } label: {

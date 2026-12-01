@@ -9,19 +9,27 @@ struct BrightnessKeyScreen {
     let isMirrored: Bool
 }
 
+enum BrightnessKeyTarget: Equatable {
+    case builtIn(DisplayInfo)
+    case external(ExternalBrightnessGroup)
+}
+
 enum BrightnessKeyRouting {
     /// The pointer and screen frames both use AppKit's global coordinates.
-    static func target(at point: CGPoint, screens: [BrightnessKeyScreen], displays: [DisplayBrightness]) -> DisplayInfo? {
+    static func target(at point: CGPoint, screens: [BrightnessKeyScreen], displays: [DisplayBrightness]) -> BrightnessKeyTarget? {
         let matches = screens.filter { $0.frame.contains(point) }
         guard matches.count == 1, let screen = matches.first, !screen.isMirrored else { return nil }
-        let candidates = displays.filter { reading in
-            guard reading.level != nil else { return false }
-            if let nativeID = reading.display.nativeID { return nativeID == screen.id && reading.display.isBuiltIn == screen.isBuiltIn }
-            guard !screen.isBuiltIn else { return false }
-            guard let uuid = screen.uuid else { return false }
-            return reading.display.systemUUID == uuid
+        if !screen.isBuiltIn {
+            let externalScreens = screens.filter { !$0.isBuiltIn }
+            return .external(ExternalBrightnessGroup(
+                ids: Set(externalScreens.map(\.id)), uuids: Set(externalScreens.compactMap(\.uuid))
+            ))
         }
-        return candidates.count == 1 ? candidates.first?.display : nil
+        let candidates = displays.filter {
+            $0.level != nil && $0.display.isBuiltIn && $0.display.nativeID == screen.id
+        }
+        guard candidates.count == 1, let reading = candidates.first else { return nil }
+        return .builtIn(reading.display)
     }
 }
 

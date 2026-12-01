@@ -29,17 +29,22 @@ struct DisplayLuminanceApp: App {
 
     init() {
         let model = DisplayLuminanceViewModel()
+        let keys = BrightnessKeyController(viewModel: model)
         _viewModel = StateObject(wrappedValue: model)
-        _brightnessKeys = StateObject(wrappedValue: BrightnessKeyController(viewModel: model))
+        _brightnessKeys = StateObject(wrappedValue: keys)
+        Task {
+            keys.start()
+            await model.refresh()
+            model.startObservingBrightness()
+        }
     }
 
     var body: some Scene {
         Window("Display Luminance", id: "brightness") {
             ContentView(viewModel: viewModel, brightnessKeys: brightnessKeys)
-                .task { brightnessKeys.start() }
                 .preferredColorScheme(appearance.colorScheme)
         }
-        .defaultSize(width: 860, height: 410)
+        .defaultSize(width: 860, height: 510)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .toolbar) {
@@ -50,6 +55,39 @@ struct DisplayLuminanceApp: App {
                     }
                 }
                 .pickerStyle(.menu)
+            }
+        }
+
+        MenuBarExtra {
+            BrightnessMenu(viewModel: viewModel)
+        } label: {
+            Label(viewModel.menuBarBrightness, systemImage: "sun.max")
+                .labelStyle(.titleAndIcon)
+                .accessibilityLabel("Display brightness \(viewModel.menuBarBrightness)")
+        }
+    }
+}
+
+private struct BrightnessMenu: View {
+    @ObservedObject var viewModel: DisplayLuminanceViewModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        if viewModel.displays.isEmpty {
+            Text(viewModel.activity == .refreshing ? "Looking for displays…" : "Brightness unavailable")
+        } else {
+            ForEach(viewModel.displays) { reading in
+                let level = reading.level.map { "\($0)%" } ?? "Unavailable"
+                Text("\(reading.display.label)   \(level)")
+            }
+        }
+        Divider()
+        Button("Open Display Luminance") {
+            openWindow(id: "brightness")
+            if #available(macOS 14, *) {
+                NSApp.activate()
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
             }
         }
     }

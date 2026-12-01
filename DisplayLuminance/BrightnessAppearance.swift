@@ -10,7 +10,6 @@ enum BrightnessPalette {
     static let secondary = adaptive(light: 0x605A51, dark: 0xC9C4BA)
     static let warmText = adaptive(light: 0x56351A, dark: 0xFFF0D6)
     static let amber = adaptive(light: 0x8C4D16, dark: 0xF5BF7D)
-    static let connected = adaptive(light: 0x3B7454, dark: 0x9CC7A8)
     static let warmSurface = adaptive(light: 0xFFF7E8, dark: 0x2E2621)
     static let spillLight = adaptive(light: 0xED923E, dark: 0xFFC679)
     static let coolSpillLight = adaptive(light: 0x468CCC, dark: 0x91CFFF)

@@ -7,21 +7,31 @@ struct BrightnessKeysTests {
         let external = DisplayInfo(index: 1, label: "External", systemUUID: UUID())
         let second = DisplayInfo(index: 2, label: "Second", systemUUID: UUID())
         let builtIn = DisplayInfo(index: 0, label: "Built-in Display", systemUUID: UUID(), nativeID: 3, isBuiltIn: true)
+        let unavailable = DisplayInfo(index: 4, label: "Unavailable", systemUUID: UUID())
+        let disconnected = DisplayInfo(index: 5, label: "Disconnected", systemUUID: UUID())
         let screens = [
             BrightnessKeyScreen(id: 1, uuid: external.systemUUID, frame: CGRect(x: 0, y: 0, width: 2560, height: 1080), isBuiltIn: false, isMirrored: false),
             BrightnessKeyScreen(id: 2, uuid: second.systemUUID, frame: CGRect(x: -1920, y: -200, width: 1920, height: 1080), isBuiltIn: false, isMirrored: false),
-            BrightnessKeyScreen(id: 3, uuid: builtIn.systemUUID, frame: CGRect(x: 427, y: -1117, width: 1728, height: 1117), isBuiltIn: true, isMirrored: false)
+            BrightnessKeyScreen(id: 3, uuid: builtIn.systemUUID, frame: CGRect(x: 427, y: -1117, width: 1728, height: 1117), isBuiltIn: true, isMirrored: false),
+            BrightnessKeyScreen(id: 4, uuid: unavailable.systemUUID, frame: CGRect(x: 2560, y: 0, width: 1920, height: 1080), isBuiltIn: false, isMirrored: false)
         ]
         let displays = [DisplayBrightness(display: external, level: 40), DisplayBrightness(display: second, level: 70),
-                        DisplayBrightness(display: builtIn, level: 80)]
+                        DisplayBrightness(display: builtIn, level: 90), DisplayBrightness(display: unavailable, level: nil),
+                        DisplayBrightness(display: disconnected, level: 35)]
+        let externalTarget = BrightnessKeyTarget.external(ExternalBrightnessGroup(
+            ids: [1, 2, 4], uuids: Set([external, second, unavailable].compactMap(\.systemUUID))
+        ))
         let route = BrightnessKeyRouting.target
-        precondition(route(CGPoint(x: 500, y: 200), screens, displays) == external)
-        precondition(route(CGPoint(x: -500, y: 200), screens, displays) == second)
+        precondition(route(CGPoint(x: 500, y: 200), screens, displays) == externalTarget)
+        precondition(route(CGPoint(x: -500, y: 200), screens, displays) == externalTarget)
+        precondition(route(CGPoint(x: 3000, y: 200), screens, displays) == externalTarget,
+                     "An unsupported external screen can still target the other external displays")
+        precondition(route(CGPoint(x: 500, y: 200), [screens[0], screens[2]], displays) ==
+                     .external(ExternalBrightnessGroup(ids: [1], uuids: Set([external].compactMap(\.systemUUID)))))
         let builtInPoint = CGPoint(x: 500, y: -500)
-        precondition(route(builtInPoint, screens, displays) == builtIn, "The main external display must not receive the MacBook's keypress")
+        precondition(route(builtInPoint, screens, displays) == .builtIn(builtIn))
         precondition(route(builtInPoint, screens, Array(displays.prefix(2))) == nil)
-        precondition(route(CGPoint(x: 3000, y: 200), screens, displays) == nil)
-        precondition(route(CGPoint(x: 500, y: 200), screens, [DisplayBrightness(display: external, level: nil)]) == nil)
+        precondition(route(CGPoint(x: 4700, y: 200), screens, displays) == nil)
         let mirrored = BrightnessKeyScreen(id: 1, uuid: external.systemUUID, frame: screens[0].frame, isBuiltIn: false, isMirrored: true)
         precondition(route(CGPoint(x: 500, y: 200), [mirrored], displays) == nil)
         precondition(route(CGPoint(x: 500, y: 200), screens + [mirrored], displays) == nil)
@@ -34,26 +44,26 @@ struct BrightnessKeysTests {
         let hardware = TestHardware(displays: displays)
         let model = DisplayLuminanceViewModel(hardware: hardware)
         await model.refresh()
-        precondition(model.groupDestination(.raise) == 80, "Group controls still target the external displays")
-        precondition(model.enqueueKeyboardAdjustment(.raise, on: external) == 50)
+        precondition(model.enqueueKeyboardAdjustment(.raise, for: externalTarget) == 80)
         await hardware.waitForWrite()
-        precondition(model.enqueueKeyboardAdjustment(.raise, on: external) == 60)
-        precondition(model.enqueueKeyboardAdjustment(.raise, on: external) == 70)
-        precondition(model.enqueueKeyboardAdjustment(.lower, on: second) == 60)
-        precondition(model.enqueueKeyboardAdjustment(.lower, on: builtIn) == 70)
+        precondition(model.enqueueKeyboardAdjustment(.raise, for: externalTarget) == 90)
+        precondition(model.enqueueKeyboardAdjustment(.raise, for: externalTarget) == 100)
+        precondition(model.enqueueKeyboardAdjustment(.raise, for: .builtIn(builtIn)) == 100)
         await hardware.releaseWrite()
         for _ in 0..<1000 {
-            if model.displays.map(\.level) == [70, 60, 70] && !model.isBusy { break }
+            if model.displays.map(\.level) == [100, 100, 100, nil, 35] && !model.isBusy { break }
             try await Task.sleep(nanoseconds: 1_000_000)
         }
-        precondition(model.displays.map(\.level) == [70, 60, 70], "Held keys must retain steps and keep displays independent")
+        precondition(model.displays.map(\.level) == [100, 100, 100, nil, 35])
         let writes = await hardware.writes
-        precondition(writes.count == 4, "Repeat targets should coalesce while hardware is busy")
-        precondition(writes.allSatisfy { $0.1.count == 1 })
-        precondition(writes.filter { $0.1 == [builtIn] }.map(\.0) == [70])
+        precondition(writes.count == 3, "Repeat targets should coalesce while hardware is busy")
+        precondition(writes.filter { Set($0.1) == Set([external, second]) }.map(\.0) == [80, 100])
+        precondition(writes.filter { $0.1 == [builtIn] }.map(\.0) == [100],
+                     "Matching levels must not merge the built-in display into the external group")
         await testNativeSynchronization(builtIn: builtIn, ddcDisplays: [external, second])
         try await testExternalGroupKeys(builtIn: builtIn, ddcDisplays: [external, second])
-        print("PASS: pointer routing, media-key decoding, held-key coalescing, native brightness mirroring and external group controls")
+        await testMenuBarBrightness(external, second)
+        print("PASS: brightness keys, native synchronization, external groups and live menu bar readings")
     }
 
     @MainActor
@@ -105,11 +115,12 @@ struct BrightnessKeysTests {
         })
         let model = DisplayLuminanceViewModel(hardware: hardware)
         await model.refresh()
-        model.setExternalGroup(ExternalBrightnessGroup(ids: [], uuids: Set(externals.compactMap(\.systemUUID))))
+        let group = ExternalBrightnessGroup(ids: [], uuids: Set(externals.compactMap(\.systemUUID)))
+        model.setExternalGroup(group)
         precondition(!model.usesNativeExternalControls)
-        precondition(model.enqueueExternalKeyboardAdjustment(.raise) == 70)
+        precondition(model.enqueueKeyboardAdjustment(.raise, for: .external(group)) == 70)
         await hardware.waitForWrite()
-        precondition(model.enqueueExternalKeyboardAdjustment(.raise) == 80)
+        precondition(model.enqueueKeyboardAdjustment(.raise, for: .external(group)) == 80)
         await hardware.releaseWrite()
         for _ in 0..<1000 {
             if model.displays.map(\.level) == [30, 80, 80, 80] && !model.isBusy { break }
@@ -120,6 +131,38 @@ struct BrightnessKeysTests {
         precondition(writes.map(\.0) == [70, 80])
         precondition(writes.allSatisfy { Set($0.1) == Set(externals) })
     }
+
+    @MainActor
+    private static func testMenuBarBrightness(_ first: DisplayInfo, _ second: DisplayInfo) async {
+        let hardware = TestHardware(displays: [
+            DisplayBrightness(display: first, level: 70),
+            DisplayBrightness(display: second, level: 70)
+        ], blockFirstWrite: false)
+        let model = DisplayLuminanceViewModel(hardware: hardware)
+        precondition(model.menuBarBrightness == "—")
+        await model.refresh()
+        precondition(model.menuBarBrightness == "70%")
+
+        await hardware.changeLevel(60, on: second)
+        await model.synchronizeBrightnessReadings()
+        precondition(model.menuBarBrightness == "70% / 60%", "An outside change should appear in display order")
+
+        await hardware.changeLevel(nil, on: second)
+        await model.synchronizeBrightnessReadings()
+        precondition(model.menuBarBrightness == "70% / 60%", "A single missed read should preserve the last level")
+        await model.synchronizeBrightnessReadings()
+        precondition(model.menuBarBrightness == "70% / —", "An unreadable display should not appear uniform")
+
+        await hardware.blockNextReading()
+        let reading = Task { await model.synchronizeBrightnessReadings() }
+        await hardware.waitForReading()
+        await model.adjust(.raise, on: first)
+        await hardware.releaseReading()
+        await reading.value
+        precondition(model.menuBarBrightness == "80% / —", "A background read must not overwrite a newer write")
+        let writes = await hardware.writes
+        precondition(writes.count == 1, "Brightness observation should not write to displays")
+    }
 }
 
 actor TestHardware: BrightnessHardware {
@@ -127,16 +170,23 @@ actor TestHardware: BrightnessHardware {
     var writes: [(Int, [DisplayInfo])] = []
     private let blockFirstWrite: Bool
     private var blockedWrite: CheckedContinuation<Void, Never>?
+    private var shouldBlockReading = false
+    private var blockedReading: CheckedContinuation<Void, Never>?
     init(displays: [DisplayBrightness], blockFirstWrite: Bool = true) {
         self.displays = displays
         self.blockFirstWrite = blockFirstWrite
     }
     func readDisplays() async throws -> [DisplayBrightness] { displays }
-    func readNativeBrightness(for targets: [DisplayInfo]) -> [DisplayInfo: Int] {
-        Dictionary(uniqueKeysWithValues: displays.compactMap { reading in
+    func readBrightness(for targets: [DisplayInfo]) async -> [DisplayInfo: Int] {
+        let readings = Dictionary(uniqueKeysWithValues: displays.compactMap { reading -> (DisplayInfo, Int)? in
             guard targets.contains(reading.display), let level = reading.level else { return nil }
             return (reading.display, level)
         })
+        if shouldBlockReading {
+            shouldBlockReading = false
+            await withCheckedContinuation { blockedReading = $0 }
+        }
+        return readings
     }
     func setBrightness(_ level: Int, on targets: [DisplayInfo], matching expectedDisplays: [DisplayInfo]) async throws -> [DisplayBrightness] {
         writes.append((level, targets))
@@ -144,7 +194,7 @@ actor TestHardware: BrightnessHardware {
         for target in targets { changeLevel(level, on: target) }
         return targets.map { DisplayBrightness(display: $0, level: level) }
     }
-    func changeLevel(_ level: Int, on target: DisplayInfo) {
+    func changeLevel(_ level: Int?, on target: DisplayInfo) {
         if let index = displays.firstIndex(where: { $0.display == target }) {
             displays[index] = DisplayBrightness(display: target, level: level)
         }
@@ -153,4 +203,9 @@ actor TestHardware: BrightnessHardware {
         while blockedWrite == nil { await Task.yield() }
     }
     func releaseWrite() { blockedWrite?.resume(); blockedWrite = nil }
+    func blockNextReading() { shouldBlockReading = true }
+    func waitForReading() async {
+        while blockedReading == nil { await Task.yield() }
+    }
+    func releaseReading() { blockedReading?.resume(); blockedReading = nil }
 }
