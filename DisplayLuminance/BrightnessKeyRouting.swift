@@ -2,11 +2,15 @@ import CoreGraphics
 import Foundation
 
 struct BrightnessKeyScreen {
-    let id: CGDirectDisplayID
-    let uuid: UUID?
+    struct Display {
+        let id: CGDirectDisplayID
+        let uuid: UUID?
+        let isBuiltIn: Bool
+    }
+
     let frame: CGRect
-    let isBuiltIn: Bool
-    let isMirrored: Bool
+    let display: Display
+    let mirrorSource: Display?
 }
 
 enum BrightnessKeyTarget: Equatable {
@@ -17,16 +21,16 @@ enum BrightnessKeyTarget: Equatable {
 enum BrightnessKeyRouting {
     /// The pointer and screen frames both use AppKit's global coordinates.
     static func target(at point: CGPoint, screens: [BrightnessKeyScreen], displays: [DisplayBrightness]) -> BrightnessKeyTarget? {
-        let matches = screens.filter { $0.frame.contains(point) }
-        guard matches.count == 1, let screen = matches.first, !screen.isMirrored else { return nil }
-        if !screen.isBuiltIn {
-            let externalScreens = screens.filter { !$0.isBuiltIn }
+        let matches = screens.filter { $0.frame.contains(point) }.map { $0.mirrorSource ?? $0.display }
+        guard let source = matches.first, matches.allSatisfy({ $0.id == source.id }) else { return nil }
+        if !source.isBuiltIn {
+            let externalDisplays = (screens.map(\.display) + screens.compactMap(\.mirrorSource)).filter { !$0.isBuiltIn }
             return .external(ExternalBrightnessGroup(
-                ids: Set(externalScreens.map(\.id)), uuids: Set(externalScreens.compactMap(\.uuid))
+                ids: Set(externalDisplays.map(\.id)), uuids: Set(externalDisplays.compactMap(\.uuid))
             ))
         }
         let candidates = displays.filter {
-            $0.level != nil && $0.display.isBuiltIn && $0.display.nativeID == screen.id
+            $0.level != nil && $0.display.isBuiltIn && $0.display.nativeID == source.id
         }
         guard candidates.count == 1, let reading = candidates.first else { return nil }
         return .builtIn(reading.display)
