@@ -176,7 +176,7 @@ final class BrightnessKeyController: ObservableObject {
             }
             switch target {
             case .builtIn(let display):
-                self.hud.show(level: level, display: display)
+                self.hud.show(level: level, display: display, at: point)
             case .external:
                 self.hud.showExternalGroup(level: level, at: point)
             }
@@ -186,10 +186,15 @@ final class BrightnessKeyController: ObservableObject {
     }
 
     private static func currentScreens() -> [BrightnessKeyScreen] {
-        NSScreen.screens.compactMap { screen in
+        func display(_ id: CGDirectDisplayID) -> BrightnessKeyScreen.Display {
+            BrightnessKeyScreen.Display(id: id, uuid: displayUUID(for: id), isBuiltIn: CGDisplayIsBuiltin(id) != 0)
+        }
+
+        return NSScreen.screens.compactMap { screen in
             guard let id = screen.displayID else { return nil }
-            return BrightnessKeyScreen(id: id, uuid: displayUUID(for: id), frame: screen.frame,
-                                       isBuiltIn: CGDisplayIsBuiltin(id) != 0, isMirrored: CGDisplayIsInMirrorSet(id) != 0)
+            let mirrorSourceID = CGDisplayMirrorsDisplay(id)
+            let mirrorSource = mirrorSourceID == kCGNullDirectDisplay ? nil : display(mirrorSourceID)
+            return BrightnessKeyScreen(frame: screen.frame, display: display(id), mirrorSource: mirrorSource)
         }
     }
 }
@@ -199,12 +204,8 @@ private final class BrightnessKeyHUD {
     private var panel: NSPanel?
     private var dismissTask: Task<Void, Never>?
 
-    func show(level: Int, display: DisplayInfo) {
-        guard let screen = NSScreen.screens.first(where: { screen in
-            guard let id = screen.displayID else { return false }
-            if let nativeID = display.nativeID { return id == nativeID }
-            return display.systemUUID.map { $0 == displayUUID(for: id) } ?? false
-        }) else { return }
+    func show(level: Int, display: DisplayInfo, at point: CGPoint) {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
         show(on: screen, title: display.label, level: level)
     }
 

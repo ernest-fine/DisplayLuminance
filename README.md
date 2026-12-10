@@ -37,7 +37,7 @@ Turn on **Use keyboard brightness keys** beside the **Brightness** heading, then
 - With only external displays active, changes from macOS brightness controls are copied to every controllable external display. If none of the displays has a macOS brightness control, the app's brightness keys adjust the whole group in 10% steps. Displays that do not respond to brightness commands show **Unavailable**.
 - Holding a key repeats the adjustment. Pending changes are coalesced so slow monitor writes retain the latest requested level.
 - Option, Control, Command, or Shift brightness shortcuts retain macOS behavior. If your function row sends F1/F2, hold Fn to send brightness keys instead.
-- Reconnecting a display automatically refreshes the monitor list. The app shows “Brightness unavailable” if the pointer is on a mirrored screen or the target has no readable brightness level.
+- Reconnecting a display automatically refreshes the monitor list. On a mirrored desktop, the keys follow the display that provides the shared image. The app shows “Brightness unavailable” if it can’t identify a target with a readable brightness level.
 - Turn the toggle off to restore macOS handling everywhere. The app remembers your choice.
 
 Apple’s Control Center and System Settings sliders remain available for displays macOS supports natively. Use Display Luminance or the keyboard for DDC/CI monitors managed by this app.

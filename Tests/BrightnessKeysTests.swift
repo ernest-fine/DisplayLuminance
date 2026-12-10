@@ -9,11 +9,15 @@ struct BrightnessKeysTests {
         let builtIn = DisplayInfo(index: 0, label: "Built-in Display", systemUUID: UUID(), nativeID: 3, isBuiltIn: true)
         let unavailable = DisplayInfo(index: 4, label: "Unavailable", systemUUID: UUID())
         let disconnected = DisplayInfo(index: 5, label: "Disconnected", systemUUID: UUID())
+        let externalScreen = BrightnessKeyScreen.Display(id: 1, uuid: external.systemUUID, isBuiltIn: false)
+        let secondScreen = BrightnessKeyScreen.Display(id: 2, uuid: second.systemUUID, isBuiltIn: false)
+        let builtInScreen = BrightnessKeyScreen.Display(id: 3, uuid: builtIn.systemUUID, isBuiltIn: true)
+        let unavailableScreen = BrightnessKeyScreen.Display(id: 4, uuid: unavailable.systemUUID, isBuiltIn: false)
         let screens = [
-            BrightnessKeyScreen(id: 1, uuid: external.systemUUID, frame: CGRect(x: 0, y: 0, width: 2560, height: 1080), isBuiltIn: false, isMirrored: false),
-            BrightnessKeyScreen(id: 2, uuid: second.systemUUID, frame: CGRect(x: -1920, y: -200, width: 1920, height: 1080), isBuiltIn: false, isMirrored: false),
-            BrightnessKeyScreen(id: 3, uuid: builtIn.systemUUID, frame: CGRect(x: 427, y: -1117, width: 1728, height: 1117), isBuiltIn: true, isMirrored: false),
-            BrightnessKeyScreen(id: 4, uuid: unavailable.systemUUID, frame: CGRect(x: 2560, y: 0, width: 1920, height: 1080), isBuiltIn: false, isMirrored: false)
+            BrightnessKeyScreen(frame: CGRect(x: 0, y: 0, width: 2560, height: 1080), display: externalScreen, mirrorSource: nil),
+            BrightnessKeyScreen(frame: CGRect(x: -1920, y: -200, width: 1920, height: 1080), display: secondScreen, mirrorSource: nil),
+            BrightnessKeyScreen(frame: CGRect(x: 427, y: -1117, width: 1728, height: 1117), display: builtInScreen, mirrorSource: nil),
+            BrightnessKeyScreen(frame: CGRect(x: 2560, y: 0, width: 1920, height: 1080), display: unavailableScreen, mirrorSource: nil)
         ]
         let displays = [DisplayBrightness(display: external, level: 40), DisplayBrightness(display: second, level: 70),
                         DisplayBrightness(display: builtIn, level: 90), DisplayBrightness(display: unavailable, level: nil),
@@ -32,9 +36,24 @@ struct BrightnessKeysTests {
         precondition(route(builtInPoint, screens, displays) == .builtIn(builtIn))
         precondition(route(builtInPoint, screens, Array(displays.prefix(2))) == nil)
         precondition(route(CGPoint(x: 4700, y: 200), screens, displays) == nil)
-        let mirrored = BrightnessKeyScreen(id: 1, uuid: external.systemUUID, frame: screens[0].frame, isBuiltIn: false, isMirrored: true)
-        precondition(route(CGPoint(x: 500, y: 200), [mirrored], displays) == nil)
-        precondition(route(CGPoint(x: 500, y: 200), screens + [mirrored], displays) == nil)
+        let sharedFrame = screens[0].frame
+        let sharedPoint = CGPoint(x: 500, y: 200)
+        let builtInFollower = BrightnessKeyScreen(frame: sharedFrame, display: builtInScreen, mirrorSource: externalScreen)
+        let mirroredTarget = BrightnessKeyTarget.external(ExternalBrightnessGroup(
+            ids: [externalScreen.id], uuids: Set([external].compactMap(\.systemUUID))
+        ))
+        precondition(route(sharedPoint, [builtInFollower, screens[0]], displays) == mirroredTarget,
+                     "Use the external mirror source for the shared desktop")
+        precondition(route(sharedPoint, [builtInFollower], displays) == mirroredTarget,
+                     "The source should remain eligible when AppKit only reports the follower")
+        precondition(route(sharedPoint, [screens[0]], displays) == mirroredTarget)
+
+        let externalFollower = BrightnessKeyScreen(frame: sharedFrame, display: externalScreen, mirrorSource: builtInScreen)
+        precondition(route(sharedPoint, [externalFollower], displays) == .builtIn(builtIn),
+                     "Use the MacBook brightness when it is the mirror source")
+        let overlappingScreen = BrightnessKeyScreen(frame: sharedFrame, display: builtInScreen, mirrorSource: nil)
+        precondition(route(sharedPoint, [overlappingScreen, screens[0]], displays) == nil,
+                     "Overlapping screens with different sources are ambiguous")
         precondition(BrightnessKeyEvent(subtype: 8, data1: (2 << 16) | (0xA << 8))?.direction == .raise)
         precondition(BrightnessKeyEvent(subtype: 8, data1: (3 << 16) | (0xB << 8))?.isKeyDown == false)
         precondition(BrightnessKeyEvent(subtype: 8, data1: (2 << 16) | (0xA << 8) | 1)?.isKeyDown == true)
