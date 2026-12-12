@@ -7,46 +7,20 @@ struct ContentView: View {
     @State private var displayBounds: [UUID: CGRect] = [:]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                ViewThatFits(in: .horizontal) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            title
-                            Spacer(minLength: 16)
-                            brightnessKeyToggle
-                        }
-                        brightnessKeyPermissionButton
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        title
-                        brightnessKeyPermissionButton
-                        brightnessKeyToggle
-                    }
+        GeometryReader { geometry in
+            let compact = geometry.size.width < 704
+            let inset = compact ? BrightnessSpacing.section : BrightnessSpacing.window
+            ScrollView {
+                VStack(alignment: .leading, spacing: inset) {
+                    header
+                    displayControls(compact: compact)
                 }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 14) {
-                        AllDisplaysCard(viewModel: viewModel, displayBounds: displayBounds)
-                            .frame(minWidth: 310)
-
-                        DisplayListCard(viewModel: viewModel)
-                            .frame(minWidth: 325)
-                    }
-
-                    VStack(spacing: 14) {
-                        AllDisplaysCard(viewModel: viewModel, displayBounds: displayBounds)
-                        DisplayListCard(viewModel: viewModel)
-                    }
-                }
+                .frame(maxWidth: 984)
+                .padding(inset)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 24)
-            .frame(maxWidth: 1_040)
-            .frame(maxWidth: .infinity)
         }
-        .frame(minWidth: 360, minHeight: 340)
+        .frame(minWidth: 320, minHeight: 340)
         .background(BrightnessPalette.window)
         .foregroundStyle(BrightnessPalette.text)
         .task {
@@ -57,6 +31,52 @@ struct ContentView: View {
         }
     }
 
+    // A monitor name or an error message can wrap without changing the column layout.
+    @ViewBuilder
+    private func displayControls(compact: Bool) -> some View {
+        let hasGroup = viewModel.externalDisplays.count > 1
+        let layout = compact
+            ? AnyLayout(VStackLayout(spacing: BrightnessSpacing.section))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: BrightnessSpacing.section))
+        layout {
+            if hasGroup {
+                AllDisplaysCard(viewModel: viewModel, displayBounds: displayBounds)
+            }
+            DisplayListCard(viewModel: viewModel, wideRows: !compact && !hasGroup)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: BrightnessSpacing.control) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    title
+                    Spacer(minLength: BrightnessSpacing.section)
+                    brightnessKeyToggle
+                }
+                VStack(alignment: .leading, spacing: BrightnessSpacing.control) {
+                    title
+                    brightnessKeyToggle
+                }
+            }
+
+            switch brightnessKeys.status {
+            case .needsPermission:
+                Text("Brightness keys need permission. In Privacy & Security, allow Display Luminance under Accessibility or Device Control and Data Access.")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Open Privacy & Security…") { brightnessKeys.openAccessibilitySettings() }
+                    .buttonStyle(BrightnessButtonStyle())
+            case .unavailable:
+                Text("Brightness keys are unavailable. Display Luminance will try again automatically.")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .off, .active:
+                EmptyView()
+            }
+        }
+    }
+
     private var brightnessKeyToggle: some View {
         Toggle("Use keyboard brightness keys", isOn: Binding(
             get: { brightnessKeys.isEnabled },
@@ -64,20 +84,12 @@ struct ContentView: View {
         ))
         .toggleStyle(.switch)
         .font(.callout.weight(.medium))
-    }
-
-    @ViewBuilder
-    private var brightnessKeyPermissionButton: some View {
-        if brightnessKeys.status == .needsPermission || brightnessKeys.status == .unavailable {
-            Button("Open Privacy & Security Settings…") { brightnessKeys.openAccessibilitySettings() }
-                .controlSize(.small)
-        }
+        .fixedSize()
     }
 
     private var title: some View {
         Text("Brightness")
-            .font(.system(size: 41, weight: .semibold))
-            .tracking(-1.5)
+            .font(.system(size: 34, weight: .semibold, design: .rounded))
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -87,53 +99,55 @@ private struct AllDisplaysCard: View {
     let displayBounds: [UUID: CGRect]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: BrightnessSpacing.section) {
             HStack {
                 Text("External displays")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                if let groupStatus {
-                    Text(groupStatus)
-                        .font(.caption)
+                Spacer()
+                Text("\(viewModel.externalDisplays.count) connected")
+                    .font(.callout)
+                    .foregroundStyle(BrightnessPalette.secondary)
+            }
+            .frame(minHeight: 32)
+
+            if !viewModel.hasUnknownLevels, let summary = viewModel.summary {
+                HStack(spacing: BrightnessSpacing.row) {
+                    brightnessReadout(summary)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        .zIndex(1)
+                    arrangement
+                        .frame(minWidth: 0, maxWidth: 164)
+                }
+                .frame(height: 132)
+
+                HStack(spacing: BrightnessSpacing.control) {
+                    ForEach(BrightnessDirection.allCases, id: \.self) { direction in
+                        if let destination = viewModel.groupDestination(direction) {
+                            groupButton(direction, destination: destination)
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: BrightnessSpacing.row) {
+                    Text(viewModel.summary == nil ? "Brightness unavailable" : "Readings incomplete")
+                        .font(.headline)
                         .foregroundStyle(BrightnessPalette.warmText)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(BrightnessPalette.warmSurface, in: RoundedRectangle(cornerRadius: 5))
+                    arrangement.frame(maxWidth: 136)
                 }
-            }
-
-            HStack(spacing: 12) {
-                brightnessReadout
-                    .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
-                    .zIndex(1)
-
-                if !viewModel.externalDisplays.isEmpty {
-                    ScreenSpill(displays: viewModel.externalDisplays, displayBounds: displayBounds)
-                        .frame(maxWidth: 174)
-                }
-            }
-            .frame(height: 142)
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 9) {
-                ForEach(BrightnessDirection.allCases, id: \.self) { direction in
-                    groupButton(direction)
-                }
+                .frame(height: 84)
+                Text(viewModel.summary == nil
+                     ? "Check the monitor connections, then click Refresh."
+                     : "Click Refresh to check missing levels. You can adjust the other displays individually.")
+                    .font(.callout)
+                    .foregroundStyle(BrightnessPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, minHeight: 282, alignment: .topLeading)
-        .fixedSize(horizontal: false, vertical: true)
-        .background {
-            LinearGradient(
-                colors: [BrightnessPalette.warmSurface, BrightnessPalette.window],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
+        .padding(BrightnessSpacing.panel)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
         .clipShape(RoundedRectangle(cornerRadius: BrightnessPalette.panelRadius))
+        .background(BrightnessPalette.warmSurface, in: RoundedRectangle(cornerRadius: BrightnessPalette.panelRadius))
         .overlay {
             RoundedRectangle(cornerRadius: BrightnessPalette.panelRadius)
                 .strokeBorder(BrightnessPalette.border)
@@ -141,81 +155,68 @@ private struct AllDisplaysCard: View {
         }
     }
 
-    private var brightnessReadout: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Current brightness")
+    private var arrangement: some View {
+        ScreenSpill(displays: viewModel.externalDisplays, displayBounds: displayBounds,
+                    displayNumber: viewModel.displayNumber(for:))
+    }
+
+    private func brightnessReadout(_ summary: BrightnessSummary) -> some View {
+        let mixed = summary.lowest != summary.highest
+        let value = mixed ? "\(summary.lowest)–\(summary.highest)" : String(summary.lowest)
+        let label = mixed ? "Brightness range" : "Current brightness"
+
+        return VStack(alignment: .leading, spacing: BrightnessSpacing.small) {
+            Text(label)
                 .font(.callout)
                 .foregroundStyle(BrightnessPalette.secondary)
-
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(groupValue ?? "—")
-                    .font(.system(size: 62, weight: .medium))
+            HStack(alignment: .firstTextBaseline, spacing: BrightnessSpacing.small) {
+                Text(value)
+                    .font(.system(size: mixed ? 44 : 56, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .tracking(-2.5)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-
-                if groupValue != nil {
-                    Text("%")
-                        .font(.system(size: 26, weight: .medium))
-                        .foregroundStyle(BrightnessPalette.amber)
-                }
+                    .minimumScaleFactor(0.45)
+                Text("%")
+                    .font(.system(size: 22, weight: .medium, design: .rounded))
+                    .foregroundStyle(BrightnessPalette.amber)
+                    .fixedSize()
             }
             .foregroundStyle(BrightnessPalette.warmText)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Current brightness")
-        .accessibilityValue(groupValue.map { "\($0) percent" } ?? "Unavailable")
+        .accessibilityLabel(label)
+        .accessibilityValue(mixed ? "\(summary.lowest) to \(summary.highest) percent" : "\(value) percent")
     }
 
-    private var groupValue: String? {
-        guard !viewModel.hasUnknownLevels, let summary = viewModel.summary else { return nil }
-        return summary.lowest == summary.highest
-            ? String(summary.lowest)
-            : "\(summary.lowest)–\(summary.highest)"
-    }
-
-    private var groupStatus: String? {
-        if viewModel.hasUnknownLevels { return "Readings incomplete" }
-        guard let summary = viewModel.summary, viewModel.externalDisplays.count > 1 else { return nil }
-        return summary.lowest == summary.highest ? "Same level" : "Mixed levels"
-    }
-
-    private func groupButton(_ direction: BrightnessDirection) -> some View {
-        let destination = viewModel.groupDestination(direction)
+    private func groupButton(_ direction: BrightnessDirection, destination: Int) -> some View {
         let verb = direction == .lower ? "Lower" : "Raise"
-        let action = "\(verb) all"
-
         return Button {
             Task { await viewModel.adjustAll(direction) }
         } label: {
-            VStack(spacing: 2) {
-                Text(destination.map { "\($0)%" } ?? "—")
-                    .font(.system(size: 19, weight: .semibold))
-                    .monospacedDigit()
-                Text(action)
-                    .font(.caption)
-            }
-            .frame(maxWidth: .infinity, minHeight: 61)
-            .foregroundStyle(BrightnessPalette.warmText)
+            Text("\(verb) all to \(destination)%")
+                .font(.callout.weight(.semibold))
+                .monospacedDigit()
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(BrightnessButtonStyle(warm: true))
-        .accessibilityLabel(destination.map { "\(action) to \($0) percent" } ?? action)
-        .disabled(destination.map { !viewModel.canSetGroup(to: $0) } ?? true)
+        .accessibilityLabel("\(verb) all external displays to \(destination) percent")
+        .disabled(!viewModel.canSetGroup(to: destination))
     }
 }
 
 private struct DisplayListCard: View {
     @ObservedObject var viewModel: DisplayLuminanceViewModel
+    let wideRows: Bool
+    @State private var showProgress = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Individual displays")
+        VStack(alignment: .leading, spacing: BrightnessSpacing.section) {
+            HStack(spacing: BrightnessSpacing.control) {
+                Text(viewModel.externalDisplays.count > 1 ? "Individual displays" : "Displays")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                if let activity = viewModel.activity {
+                Spacer(minLength: 0)
+                if showProgress, let activity = viewModel.activity {
                     ProgressView()
                         .controlSize(.small)
                         .accessibilityLabel(activity == .refreshing ? "Looking for displays" : "Adjusting brightness")
@@ -224,30 +225,36 @@ private struct DisplayListCard: View {
                     Task { await viewModel.refresh() }
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
-                        .font(.caption.weight(.medium))
-                        .frame(minHeight: 28)
+                        .font(.callout.weight(.medium))
+                        .frame(minHeight: 32)
                 }
                 .buttonStyle(BrightnessButtonStyle())
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(viewModel.isBusy)
             }
+            .task(id: viewModel.isBusy) {
+                showProgress = false
+                guard viewModel.isBusy else { return }
+                do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
+                showProgress = true
+            }
 
             if viewModel.displays.isEmpty {
                 emptyState
             } else {
-                VStack(spacing: 10) {
+                VStack(spacing: BrightnessSpacing.row) {
                     ForEach(viewModel.displays) { reading in
                         if reading.id != viewModel.displays.first?.id {
                             Divider().overlay(BrightnessPalette.border)
                         }
 
-                        DisplayBrightnessRow(reading: reading, viewModel: viewModel)
+                        DisplayBrightnessRow(reading: reading, viewModel: viewModel, wide: wideRows)
                     }
                 }
             }
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, minHeight: 282, alignment: .topLeading)
+        .padding(BrightnessSpacing.panel)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
         .background(BrightnessPalette.panel, in: RoundedRectangle(cornerRadius: BrightnessPalette.panelRadius))
         .overlay {
             RoundedRectangle(cornerRadius: BrightnessPalette.panelRadius)
@@ -257,9 +264,9 @@ private struct DisplayListCard: View {
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: BrightnessSpacing.control) {
             Image(systemName: viewModel.errorMessage == nil ? "display" : "exclamationmark.circle")
-                .font(.system(size: 25))
+                .font(.system(size: 24))
                 .accessibilityHidden(true)
 
             if viewModel.activity == .refreshing {
@@ -273,93 +280,108 @@ private struct DisplayListCard: View {
             } else {
                 Text("No adjustable displays found")
                     .font(.headline)
-                Text("Connect a DDC/CI-capable monitor, then click Refresh.")
+                Text("Connect a display and click Refresh. For external monitors, check that DDC/CI is enabled.")
                     .font(.callout)
             }
         }
         .foregroundStyle(BrightnessPalette.secondary)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 20)
+        .padding(.vertical, BrightnessSpacing.row)
     }
 }
 
 private struct DisplayBrightnessRow: View {
     let reading: DisplayBrightness
     @ObservedObject var viewModel: DisplayLuminanceViewModel
+    let wide: Bool
+
+    private var name: String { viewModel.displayName(for: reading.display) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 11) {
-                MonitorThumbnail(intensity: reading.screenIntensity, warm: reading.usesWarmTint)
+        let layout = wide
+            ? AnyLayout(HStackLayout(spacing: BrightnessSpacing.window))
+            : AnyLayout(VStackLayout(alignment: .trailing, spacing: BrightnessSpacing.control))
 
-                Text(reading.display.label)
-                    .font(.headline)
-                    .lineLimit(2)
-                    .help(reading.display.label)
-
-                Spacer(minLength: 4)
-
+        VStack(alignment: .leading, spacing: BrightnessSpacing.control) {
+            layout {
+                identity
                 if let level = reading.level {
-                    HStack(alignment: .firstTextBaseline, spacing: 1) {
-                        Text("\(level)")
-                            .font(.system(size: 25, weight: .semibold))
-                            .monospacedDigit()
-                        Text("%")
-                            .font(.caption)
-                            .foregroundStyle(BrightnessPalette.secondary)
+                    HStack(spacing: BrightnessSpacing.control) {
+                        ForEach(BrightnessDirection.allCases, id: \.self) { direction in
+                            stepButton(direction, from: level)
+                        }
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Brightness")
-                    .accessibilityValue("\(level) percent")
-                } else {
-                    Text("Unavailable")
-                        .font(.caption)
-                        .foregroundStyle(BrightnessPalette.secondary)
-                }
-            }
-
-            HStack(spacing: 7) {
-                Spacer(minLength: 0)
-
-                ForEach(BrightnessDirection.allCases, id: \.self) { direction in
-                    stepButton(direction)
                 }
             }
 
             if let failure = reading.failure {
-                HStack(spacing: 8) {
+                HStack(spacing: BrightnessSpacing.control) {
                     Label("Couldn’t set \(failure.destination)%", systemImage: "exclamationmark.circle")
-                        .font(.caption)
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(BrightnessPalette.amber)
-                        .help(failure.message)
-
                     Spacer(minLength: 0)
-
                     Button("Retry") {
                         Task { await viewModel.retry(reading.display) }
                     }
-                    .buttonStyle(.link)
-                    .accessibilityLabel("Retry setting \(reading.display.label) to \(failure.destination) percent")
+                    .buttonStyle(BrightnessButtonStyle())
+                    .accessibilityLabel("Retry setting \(name) to \(failure.destination) percent")
                     .disabled(viewModel.isBusy)
                 }
+                Text(failure.message)
+                    .font(.callout)
+                    .foregroundStyle(BrightnessPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            } else if reading.level == nil && (reading.display.isBuiltIn || viewModel.externalDisplays.count < 2) {
+                Text("Click Refresh to check this display again.")
+                    .font(.callout)
+                    .foregroundStyle(BrightnessPalette.secondary)
             }
         }
     }
 
-    private func stepButton(_ direction: BrightnessDirection) -> some View {
+    private var identity: some View {
+        HStack(spacing: BrightnessSpacing.row) {
+            MonitorThumbnail(intensity: reading.screenIntensity, warm: reading.usesWarmTint,
+                             unavailable: reading.level == nil)
+
+            Text(name)
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let level = reading.level {
+                Text("\(level)%")
+                    .font(.system(size: 24, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .fixedSize()
+            } else {
+                Text("Unavailable")
+                    .font(.callout)
+                    .foregroundStyle(BrightnessPalette.secondary)
+                    .fixedSize()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name) brightness")
+        .accessibilityValue(reading.spokenLevel)
+    }
+
+    private func stepButton(_ direction: BrightnessDirection, from level: Int) -> some View {
         let lowering = direction == .lower
         let verb = lowering ? "Lower" : "Raise"
+        let target = direction.destination(from: level)
 
         return Button {
             Task { await viewModel.adjust(direction, on: reading.display) }
         } label: {
-            Text(lowering ? "−10%" : "+10%")
+            Label("\(target)%", systemImage: lowering ? "arrow.down" : "arrow.up")
                 .font(.callout.weight(.semibold))
                 .monospacedDigit()
-                .frame(minWidth: 62, minHeight: 35)
+                .frame(minWidth: 60, minHeight: 36)
         }
         .buttonStyle(BrightnessButtonStyle())
-        .accessibilityLabel("\(verb) brightness for \(reading.display.label)")
-        .disabled(viewModel.isBusy || (reading.level.map { direction.destination(from: $0) == $0 } ?? true))
+        .accessibilityLabel("\(verb) \(name) to \(target) percent")
+        .disabled(viewModel.isBusy || target == level)
     }
 }

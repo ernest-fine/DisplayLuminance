@@ -4,7 +4,7 @@ Display Luminance is a native macOS app for adjusting the hardware brightness of
 
 | Light mode | Dark mode |
 | --- | --- |
-| ![Display Luminance in Light mode with overlapping orange and blue monitors](docs/screenshots/display-luminance.png) | ![Display Luminance in Dark mode with overlapping orange and blue monitors](docs/screenshots/display-luminance-dark.png) |
+| ![Light mode with two numbered monitors at 70% and 90%](docs/screenshots/display-luminance.png) | ![Dark mode with the same two monitors and brightness controls](docs/screenshots/display-luminance-dark.png) |
 
 ## Releases
 
@@ -22,9 +22,9 @@ The downloadable build is ad-hoc signed. You can also build the app in Xcode usi
 
 ## Adjust brightness
 
-- **Adjust one display.** Click **−10%** or **+10%** next to the monitor. The buttons select multiples of 10 from 0% to 100%. If the current level is between steps, the first click moves to the next step in the selected direction.
-- **Adjust all external displays.** Click **Lower all** or **Raise all** in the **External displays** card to set those monitors to the level on the button. If brightness levels differ, **Lower all** steps below the dimmest monitor and **Raise all** steps above the brightest, within the 0–100% range. With monitors at 40% and 70%, the buttons set both to 30% or 80%.
-- **See current brightness.** The **External displays** illustration follows the monitor arrangement in macOS. Each screen shows its own brightness and uses the same color as its individual monitor thumbnail. The MacBook panel appears by name under **Individual displays**.
+- **Adjust one display.** The down and up arrows show the brightness you’ll get when you click. Each step lands on a multiple of 10 between 0% and 100%. At 53%, for example, the buttons show **↓ 50%** and **↑ 60%**.
+- **Adjust all external displays.** With two or more external monitors, use **Lower all** or **Raise all** to set them to the level shown on the button. The targets are one step below the dimmest monitor or above the brightest, within the 0–100% range. At 40% and 70%, the buttons set both monitors to 30% or 80%. If any external reading is unavailable, click **Refresh** or adjust the other displays individually.
+- **Identify a display.** The **External displays** illustration follows the monitor arrangement in macOS when positions are available. Monitors with the same name get matching numbers in the diagram, display list and menu. The built-in display always has its own controls.
 - **Check brightness from the menu bar.** Matching displays share one percentage. Two different levels appear side by side, and larger groups with different levels show a range. Click the sun icon to see each display’s reading or reopen the brightness window.
 - **Refresh or retry.** Press **⌘R** to rescan and read the current levels. If a write fails, **Retry** sends the same target to that monitor again.
 - **Choose an appearance.** Open **View → Appearance** to choose **Light**, **Dark**, or **System**. The app remembers your choice.

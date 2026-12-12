@@ -63,7 +63,8 @@ struct DisplayLuminanceApp: App {
         } label: {
             Label(viewModel.menuBarBrightness, systemImage: "sun.max")
                 .labelStyle(.titleAndIcon)
-                .accessibilityLabel("Display brightness \(viewModel.menuBarBrightness)")
+                .accessibilityLabel("Display brightness")
+                .accessibilityValue(viewModel.menuBarAccessibilityValue)
         }
     }
 }
@@ -78,7 +79,7 @@ private struct BrightnessMenu: View {
         } else {
             ForEach(viewModel.displays) { reading in
                 let level = reading.level.map { "\($0)%" } ?? "Unavailable"
-                Text("\(reading.display.label)   \(level)")
+                Text("\(viewModel.displayName(for: reading.display))   \(level)")
             }
         }
         Divider()

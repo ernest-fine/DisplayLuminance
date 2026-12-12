@@ -27,7 +27,9 @@ struct DisplayBrightness: Identifiable {
 
     var id: Int { display.id }
     var screenIntensity: Double { Double(level ?? 0) / 100 }
-    var usesWarmTint: Bool { id % 2 == 1 }
+    var usesWarmTint: Bool { !id.isMultiple(of: 2) }
+
+    var spokenLevel: String { level.map { "\($0) percent" } ?? "Unavailable" }
 }
 
 struct BrightnessSummary {
@@ -165,6 +167,25 @@ final class DisplayLuminanceViewModel: ObservableObject {
     var externalDisplays: [DisplayBrightness] { displays.filter { !$0.display.isBuiltIn } }
     var hasUnknownLevels: Bool { externalDisplays.contains { $0.level == nil } }
     var summary: BrightnessSummary? { BrightnessSummary(levels: externalDisplays.compactMap(\.level)) }
+
+    // Number only repeated model names, in the same order as the list and menu.
+    // Hardware matching continues to use the unmodified display identity.
+    func displayNumber(for display: DisplayInfo) -> Int? {
+        let matches = displays.filter { $0.display.label == display.label }
+        guard matches.count > 1, let index = matches.firstIndex(where: { $0.id == display.id }) else { return nil }
+        return index + 1
+    }
+
+    func displayName(for display: DisplayInfo) -> String {
+        guard let number = displayNumber(for: display) else { return display.label }
+        return "\(display.label) (\(number))"
+    }
+
+    var menuBarAccessibilityValue: String {
+        if activity == .refreshing { return "Looking for displays" }
+        if displays.isEmpty { return "Unavailable" }
+        return displays.map { "\(displayName(for: $0.display)), \($0.spokenLevel)" }.joined(separator: ". ")
+    }
 
     var menuBarBrightness: String {
         let levels = displays.map(\.level)

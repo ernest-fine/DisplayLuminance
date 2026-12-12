@@ -14,9 +14,19 @@ enum BrightnessPalette {
     static let spillLight = adaptive(light: 0xED923E, dark: 0xFFC679)
     static let coolSpillLight = adaptive(light: 0x468CCC, dark: 0x91CFFF)
     static let spillBezel = adaptive(light: 0x645D57, dark: 0x393632)
-    static let controlTint = adaptive(light: 0x413C36, dark: 0xFFFFFF)
-    static let border = controlTint.opacity(0.1)
-    static let panelRadius: CGFloat = 15
+    static let controlTint = adaptive(light: 0x413C36, dark: 0xF2EDE6)
+    static let controlBorder = adaptive(light: 0x7C746A, dark: 0xA89F93)
+    static let disabledText = adaptive(light: 0x70695F, dark: 0xA39C92)
+    static let border = controlTint.opacity(0.14)
+    static let panelRadius: CGFloat = 16
+
+    // Screen colors mimic emitted light, independent of the window appearance.
+    static let bezel = Color.black.opacity(0.47)
+    static let unlitScreen = Color(red: 0.04, green: 0.04, blue: 0.05)
+    static let warmHighlight = Color(red: 1, green: 0.97, blue: 0.85)
+    static let warmTint = Color(red: 1, green: 0.65, blue: 0.29)
+    static let coolHighlight = Color(red: 0.89, green: 0.98, blue: 1)
+    static let coolTint = Color(red: 0.45, green: 0.74, blue: 1)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -29,6 +39,15 @@ enum BrightnessPalette {
             )
         })
     }
+}
+
+enum BrightnessSpacing {
+    static let small: CGFloat = 4
+    static let control: CGFloat = 8
+    static let row: CGFloat = 12
+    static let section: CGFloat = 16
+    static let panel: CGFloat = 20
+    static let window: CGFloat = 24
 }
 
 enum DisplayArrangement {
@@ -100,6 +119,7 @@ enum DisplayArrangement {
 struct ScreenSpill: View {
     let displays: [DisplayBrightness]
     let displayBounds: [UUID: CGRect]
+    let displayNumber: (DisplayInfo) -> Int?
 
     var body: some View {
         GeometryReader { geometry in
@@ -110,7 +130,8 @@ struct ScreenSpill: View {
                             .position(x: placement.frame.midX, y: placement.frame.midY)
                     }
                     ForEach(placements) { placement in
-                        SpillScreen(display: placement.display, size: placement.frame.size)
+                        SpillScreen(display: placement.display, size: placement.frame.size,
+                                    number: displayNumber(placement.display.display))
                             .position(x: placement.frame.midX, y: placement.frame.midY)
                     }
                 }
@@ -127,7 +148,7 @@ struct ScreenSpill: View {
         let preferredColumns = max(3, Int(Double(count).squareRoot().rounded(.up)))
         let columns = count == 4 ? 2 : min(count, preferredColumns)
         let rows = (count + columns - 1) / columns
-        let spacing = min(10, size.width / CGFloat(columns * 6), size.height / CGFloat(rows * 6))
+        let spacing = min(BrightnessSpacing.control, size.width / CGFloat(columns * 6), size.height / CGFloat(rows * 6))
         let availableWidth = size.width - CGFloat(columns - 1) * spacing
         let availableHeight = size.height - CGFloat(rows - 1) * spacing
         let standard = MonitorThumbnail.standardScreenSize
@@ -142,7 +163,7 @@ struct ScreenSpill: View {
                     ForEach(displays[start..<end]) { display in
                         ZStack {
                             SpillGlow(display: display, size: screenSize)
-                            SpillScreen(display: display, size: screenSize)
+                            SpillScreen(display: display, size: screenSize, number: displayNumber(display.display))
                         }
                         .frame(height: width / standard.width * (standard.height + 5.5))
                     }
@@ -162,42 +183,31 @@ private struct SpillGlow: View {
     var body: some View {
         let intensity = display.screenIntensity
         let energy = pow(intensity, 0.8)
-        let spread = 0.55 + 0.45 * energy
         let light = display.usesWarmTint ? BrightnessPalette.spillLight : BrightnessPalette.coolSpillLight
-        let blurScale = min(size.width, size.height)
 
-        ZStack {
-            RoundedRectangle(cornerRadius: blurScale * 0.4)
-                .fill(light)
-                .frame(width: size.width * 1.32, height: size.height * 1.04)
-                .blur(radius: blurScale * 0.31)
-                .scaleEffect(spread)
-                .offset(y: -size.height * 0.1)
-                .opacity(0.74 * energy)
-
-            Ellipse()
-                .fill(light)
-                .frame(width: size.width * 1.36, height: size.height * 0.36)
-                .blur(radius: blurScale * 0.15)
-                .scaleEffect(x: spread, y: 1)
-                .offset(y: size.height * 0.55)
-                .opacity(0.82 * energy)
-        }
-        .frame(width: size.width, height: size.height)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: intensity)
+        EllipticalGradient(colors: [light, light.opacity(0)], center: .center,
+                           startRadiusFraction: 0.16, endRadiusFraction: 0.5)
+            .frame(width: size.width + min(0.6 * size.width, 36), height: size.height + min(size.height, 40))
+            .offset(y: size.height * 0.12)
+            .frame(width: size.width, height: size.height)
+            .opacity(0.64 * energy)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: energy)
     }
 }
 
 private struct SpillScreen: View {
     let display: DisplayBrightness
     let size: CGSize
+    let number: Int?
 
     var body: some View {
         MonitorThumbnail(
             intensity: pow(display.screenIntensity, 0.8),
             warm: display.usesWarmTint,
             screenSize: size,
-            bezel: BrightnessPalette.spillBezel
+            bezel: BrightnessPalette.spillBezel,
+            number: number,
+            unavailable: display.level == nil
         )
         .frame(width: size.width, height: size.height, alignment: .top)
     }
@@ -209,25 +219,23 @@ struct MonitorThumbnail: View {
     let intensity: Double
     let warm: Bool
     var screenSize = MonitorThumbnail.standardScreenSize
-    var bezel = Color.black.opacity(0.47)
+    var bezel = BrightnessPalette.bezel
+    var number: Int?
+    var unavailable = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let scale = min(screenSize.width / Self.standardScreenSize.width, screenSize.height / Self.standardScreenSize.height)
-        let highlight = warm
-            ? Color(red: 1, green: 0.97, blue: 0.85)
-            : Color(red: 0.89, green: 0.98, blue: 1)
-        let tint = warm
-            ? Color(red: 1, green: 0.65, blue: 0.29)
-            : Color(red: 0.45, green: 0.74, blue: 1)
+        let highlight = warm ? BrightnessPalette.warmHighlight : BrightnessPalette.coolHighlight
+        let tint = warm ? BrightnessPalette.warmTint : BrightnessPalette.coolTint
 
         VStack(spacing: 0) {
             RoundedRectangle(cornerRadius: 4 * scale)
                 .fill(bezel)
                 .overlay {
                     RoundedRectangle(cornerRadius: 2 * scale)
-                        .fill(Color(red: 0.04, green: 0.04, blue: 0.05))
+                        .fill(BrightnessPalette.unlitScreen)
                         .overlay {
                             LinearGradient(
                                 colors: [highlight, tint],
@@ -244,7 +252,8 @@ struct MonitorThumbnail: View {
                         .strokeBorder(BrightnessPalette.secondary.opacity(0.62), lineWidth: scale)
                 }
                 .frame(width: screenSize.width, height: screenSize.height)
-                .shadow(color: tint.opacity(0.45 * intensity), radius: 5 * intensity * scale)
+                .shadow(color: tint.opacity(0.36 * intensity), radius: 5 * scale)
+                .overlay { identifier }
 
             Rectangle()
                 .fill(BrightnessPalette.secondary.opacity(0.6))
@@ -256,22 +265,53 @@ struct MonitorThumbnail: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: intensity)
         .accessibilityHidden(true)
     }
+
+    @ViewBuilder
+    private var identifier: some View {
+        let diameter = min(20, min(screenSize.width, screenSize.height) - 4)
+        if diameter >= 12, number != nil || unavailable {
+            HStack(spacing: 2) {
+                if let number { Text("\(number)") }
+                if unavailable && (number == nil || screenSize.width >= diameter * 1.8) {
+                    Image(systemName: "questionmark")
+                }
+            }
+            .font(.system(size: min(12, diameter * 0.7), weight: .bold))
+            .foregroundStyle(BrightnessPalette.coolHighlight)
+            .frame(minWidth: diameter, minHeight: diameter)
+            .background(BrightnessPalette.unlitScreen.opacity(0.84), in: Capsule())
+        }
+    }
 }
 
 struct BrightnessButtonStyle: ButtonStyle {
     var warm = false
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8)
         let tint = warm ? BrightnessPalette.amber : BrightnessPalette.controlTint
+        let text = warm ? BrightnessPalette.warmText : BrightnessPalette.text
+        let fill = configuration.isPressed ? 0.19 : (isHovered ? 0.125 : 0.075)
+        let edge = contrast == .increased ? text : BrightnessPalette.controlBorder
 
         configuration.label
-            .padding(.horizontal, 10)
-            .background(tint.opacity(configuration.isPressed ? 0.19 : 0.075), in: shape)
-            .overlay { shape.strokeBorder(tint.opacity(warm ? 0.3 : 0.14)) }
+            .lineLimit(1)
+            .frame(minHeight: 32)
+            .foregroundStyle(isEnabled ? text : BrightnessPalette.disabledText)
+            .padding(.horizontal, BrightnessSpacing.control)
+            .background(tint.opacity(isEnabled ? fill : 0), in: shape)
+            .overlay {
+                shape.strokeBorder(isEnabled ? edge : BrightnessPalette.border)
+                if isEnabled && isFocused {
+                    shape.inset(by: -3).stroke(BrightnessPalette.amber, lineWidth: 2)
+                }
+            }
             .contentShape(shape)
-            .opacity(isEnabled ? 1 : 0.4)
+            .onHover { isHovered = $0 }
     }
 }
