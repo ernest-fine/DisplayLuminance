@@ -82,7 +82,51 @@ struct BrightnessKeysTests {
         await testNativeSynchronization(builtIn: builtIn, ddcDisplays: [external, second])
         try await testExternalGroupKeys(builtIn: builtIn, ddcDisplays: [external, second])
         await testMenuBarBrightness(external, second)
-        print("PASS: brightness keys, native synchronization, external groups and live menu bar readings")
+        await testDisplayPresentation(builtIn: builtIn)
+        await testAdjustmentDestinations(external, second)
+        print("PASS: brightness keys, native synchronization, external groups, menu bar readings and display controls")
+    }
+
+    @MainActor
+    private static func testDisplayPresentation(builtIn: DisplayInfo) async {
+        let first = DisplayInfo(index: 0, label: "DELL U2720Q", nativeID: 11)
+        let second = DisplayInfo(index: 0, label: "DELL U2720Q", nativeID: 10)
+        let readings = [DisplayBrightness(display: first, level: 43), DisplayBrightness(display: builtIn, level: 0),
+                        DisplayBrightness(display: second, level: nil)]
+        precondition(readings[0].usesWarmTint && !readings[2].usesWarmTint, "Native display IDs are negative")
+        let model = DisplayLuminanceViewModel(hardware: TestHardware(displays: readings))
+        precondition(model.menuBarAccessibilityValue == "Unavailable")
+        await model.refresh()
+        precondition(model.displayName(for: first) == "DELL U2720Q (1)")
+        precondition(model.displayName(for: second) == "DELL U2720Q (2)")
+        precondition(model.displayNumber(for: builtIn) == nil && model.displayName(for: builtIn) == builtIn.label)
+        precondition(model.menuBarAccessibilityValue ==
+                     "DELL U2720Q (1), 43 percent. Built-in Display, 0 percent. DELL U2720Q (2), Unavailable")
+    }
+
+    @MainActor
+    private static func testAdjustmentDestinations(_ first: DisplayInfo, _ second: DisplayInfo) async {
+        for (level, lower, raise) in [(0, 0, 10), (43, 40, 50), (50, 40, 60), (100, 90, 100)] {
+            precondition(BrightnessDirection.lower.destination(from: level) == lower)
+            precondition(BrightnessDirection.raise.destination(from: level) == raise)
+        }
+
+        let hardware = TestHardware(displays: [
+            DisplayBrightness(display: first, level: 43), DisplayBrightness(display: second, level: nil)
+        ], blockFirstWrite: false)
+        let model = DisplayLuminanceViewModel(hardware: hardware)
+        await model.refresh()
+        precondition(model.groupDestination(.lower) == nil && model.groupDestination(.raise) == nil)
+        await model.adjustAll(.raise)
+        await model.adjust(.lower, on: second)
+        let writes = await hardware.writes
+        precondition(writes.isEmpty, "An unknown reading blocks both group and individual adjustments to that display")
+
+        await hardware.changeLevel(99, on: second)
+        await model.refresh()
+        precondition(model.groupDestination(.lower) == 40 && model.groupDestination(.raise) == 100)
+        await model.adjustAll(.raise)
+        precondition(model.displays.map(\.level) == [100, 100] && !model.canSetGroup(to: 100))
     }
 
     @MainActor

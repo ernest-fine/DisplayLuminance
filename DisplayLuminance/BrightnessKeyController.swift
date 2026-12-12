@@ -211,7 +211,7 @@ private final class BrightnessKeyHUD {
 
     func showUnavailable(at point: CGPoint) {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
-        show(on: screen, title: "Brightness unavailable · Refresh displays", level: nil)
+        show(on: screen, title: "Brightness unavailable", level: nil)
     }
 
     func showExternalGroup(level: Int, at point: CGPoint? = nil) {
@@ -240,7 +240,9 @@ private final class BrightnessKeyHUD {
         }
         guard let panel else { return }
         panel.contentView = NSHostingView(rootView: BrightnessHUDView(title: title, level: level))
-        panel.setFrame(CGRect(x: screen.visibleFrame.midX - 145, y: screen.visibleFrame.minY + 70, width: 290, height: 100), display: true)
+        let size = BrightnessHUDView.size
+        let origin = CGPoint(x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.minY + 72)
+        panel.setFrame(CGRect(origin: origin, size: size), display: true)
         panel.orderFrontRegardless()
         dismissTask?.cancel()
         dismissTask = Task { [weak self] in
@@ -251,22 +253,46 @@ private final class BrightnessKeyHUD {
 }
 
 private struct BrightnessHUDView: View {
+    static let size = CGSize(width: 288, height: 100)
+    private let recovery = "Click Refresh in Display Luminance."
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     let title: String
     let level: Int?
 
     var body: some View {
-        VStack(spacing: 9) {
-            HStack {
-                Image(systemName: "sun.max.fill")
-                Text(title).lineLimit(1)
-                Spacer()
-                if let level { Text("\(level)%").monospacedDigit() }
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: level == nil ? "exclamationmark.circle" : "sun.max.fill")
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let level {
+                    Spacer(minLength: 0)
+                    Text("\(level)%")
+                        .monospacedDigit()
+                        .fixedSize()
+                }
             }
-            .font(.system(size: 13, weight: .medium))
-            if let level { ProgressView(value: Double(level), total: 100).tint(.primary) }
+            .font(.headline)
+            if let level {
+                ProgressView(value: Double(level), total: 100).tint(.primary)
+            } else {
+                Text(recovery).font(.callout)
+            }
         }
         .padding(20)
-        .frame(width: 290, height: 100)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 16)
+            if reduceTransparency {
+                shape.fill(Color(nsColor: .windowBackgroundColor))
+            } else {
+                shape.fill(.regularMaterial)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(level.map { "\($0) percent" } ?? recovery)
     }
 }
